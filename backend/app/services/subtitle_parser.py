@@ -275,6 +275,15 @@ Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour,
         styles.append(f"Style: Default,{chosen_font},{size_bd},{p_col_bd},&H000000FF,{o_col_bd},&H90000000,-1,0,0,0,100,100,0,0,3,{max(2, outline_val - 1)},1,{actual_align},{int(margin_lr * 0.75)},{int(margin_lr * 0.75)},{actual_margin_v},1")
     elif style_preset == "box_yellow":
         styles.append(f"Style: Default,{chosen_font},{size_by},{p_col_by},&H000000FF,{o_col_by},&H90000000,-1,0,0,0,100,100,0,0,3,{max(2, outline_val - 1)},1,{actual_align},{int(margin_lr * 0.75)},{int(margin_lr * 0.75)},{actual_margin_v},1")
+    elif style_preset == "anime_bold":
+        # Vibrant high-energy anime yellow font with extra thick black border & deep drop shadow
+        styles.append(f"Style: Default,{chosen_font},{size_my},&H0000FFFF,&H000000FF,&H00000000,&H90000000,-1,0,0,0,100,100,0,0,1,{max(3, outline_val + 2)},{shadow_val + 2},{actual_align},{margin_lr},{margin_lr},{actual_margin_v},1")
+    elif style_preset == "cinema_gold":
+        # Warm royal gold typography with soft dark aura for historical, dramatic & blockbuster cinema
+        styles.append(f"Style: Default,{chosen_font},{size_my},&H0014D7FF,&H000000FF,&H00081C30,&H85000000,-1,0,0,0,100,100,0,0,1,{outline_val},{shadow_val + 1},{actual_align},{margin_lr},{margin_lr},{actual_margin_v},1")
+    elif style_preset == "horror_red":
+        # Intense crimson red typography with heavy shadow for horror, thriller & suspense films
+        styles.append(f"Style: Default,{chosen_font},{size_my},&H002A2AFF,&H000000FF,&H00000000,&HA0000000,-1,0,0,0,100,100,0,0,1,{max(3, outline_val + 1)},{shadow_val + 2},{actual_align},{margin_lr},{margin_lr},{actual_margin_v},1")
     else: # classic_white
         styles.append(f"Style: Default,{chosen_font},{size_cw},{p_col_cw},&H000000FF,{o_col_cw},&H60000000,-1,0,0,0,100,100,0,0,1,{outline_val},{shadow_val},{actual_align},{margin_lr},{margin_lr},{actual_margin_v},1")
 

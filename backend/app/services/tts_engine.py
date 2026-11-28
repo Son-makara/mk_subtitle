@@ -44,6 +44,52 @@ CURATED_VOICES = [
     {"name": "es-ES-AlvaroNeural", "lang": "es-ES", "gender": "Male", "label": "Spanish - Alvaro (Male)"},
 ]
 
+# Multi-Voice Character Profiles with Pitch Shifting & Speech Rate Modulation
+VOICE_PROFILES = {
+    "Male": {
+        "voice": "km-KH-PisethNeural",
+        "pitch": "+0Hz",
+        "rate": "+0%",
+        "gender": "Male",
+        "label": "Piseth (Male)"
+    },
+    "Female": {
+        "voice": "km-KH-SreymomNeural",
+        "pitch": "+0Hz",
+        "rate": "+0%",
+        "gender": "Female",
+        "label": "Sreymom (Female)"
+    },
+    "Elder_Male": {
+        "voice": "km-KH-PisethNeural",
+        "pitch": "-14Hz",
+        "rate": "-8%",
+        "gender": "Male",
+        "label": "Elder Male (លោកតា)"
+    },
+    "Elder_Female": {
+        "voice": "km-KH-SreymomNeural",
+        "pitch": "-8Hz",
+        "rate": "-8%",
+        "gender": "Female",
+        "label": "Elder Female (លោកយាយ)"
+    },
+    "Child": {
+        "voice": "km-KH-SreymomNeural",
+        "pitch": "+26Hz",
+        "rate": "+10%",
+        "gender": "Female",
+        "label": "Child (កូនក្មេង)"
+    },
+    "Deep_Villain": {
+        "voice": "km-KH-PisethNeural",
+        "pitch": "-24Hz",
+        "rate": "-4%",
+        "gender": "Male",
+        "label": "Deep Villain (តួអង្គកាច)"
+    }
+}
+
 async def get_all_voices() -> List[Dict[str, Any]]:
     """Returns curated list and dynamically queries edge-tts if needed"""
     try:
@@ -219,10 +265,22 @@ async def generate_speech_for_text(
     if not clean_text:
         clean_text = text.strip() or "..."
 
+    # Resolve character voice profile if gender is specified (Elder Male, Grandma, Child, Villain, etc.)
+    if gender in VOICE_PROFILES:
+        prof = VOICE_PROFILES[gender]
+        if pitch in ["+0Hz", "0Hz", ""]:
+            pitch = prof["pitch"]
+        if rate in ["+0%", "0%", ""]:
+            rate = prof["rate"]
+        if not voice or voice in ["km-KH-PisethNeural", "km-KH-SreymomNeural"]:
+            voice = prof["voice"]
+
     generated_offline = False
 
-    # 1. If explicit MMS offline engine requested, run Meta MMS Khmer
+    # 1. If explicit MMS offline engine requested, run Meta MMS Khmer only if locally cached
     if engine in ["mms-offline", "offline", "mms"]:
+        if not is_mms_khmer_available():
+            raise RuntimeError("Offline Meta MMS model is not installed locally. Please use online Edge-TTS voice (Piseth / Sreymom).")
         loop = asyncio.get_event_loop()
         await loop.run_in_executor(None, generate_speech_mms_khmer_sync, clean_text, str(raw_path), gender)
         generated_offline = True
@@ -234,9 +292,14 @@ async def generate_speech_for_text(
         for attempt in range(4):
             try:
                 communicate = edge_tts.Communicate(text=clean_text, voice=voice, rate=rate, pitch=pitch, volume=volume)
-                await communicate.save(str(raw_path))
+                # Strict 12.0s timeout per line to prevent infinite hang on throttled/stalled Microsoft WebSockets
+                await asyncio.wait_for(communicate.save(str(raw_path)), timeout=12.0)
                 edge_ok = True
                 break
+            except (asyncio.TimeoutError, TimeoutError) as te:
+                last_error = te
+                print(f"Notice: Edge-TTS line timeout (attempt {attempt + 1}/4) for '{clean_text[:20]}...', retrying...")
+                await asyncio.sleep(0.8 * (attempt + 1))
             except Exception as e:
                 last_error = e
                 # Back off on connection reset or network glitch
@@ -246,7 +309,7 @@ async def generate_speech_for_text(
                 # Retry with standard rate if rate modulation caused handshake drop
                 try:
                     communicate = edge_tts.Communicate(text=clean_text, voice=voice, rate="+0%", pitch="+0Hz", volume=volume)
-                    await communicate.save(str(raw_path))
+                    await asyncio.wait_for(communicate.save(str(raw_path)), timeout=12.0)
                     edge_ok = True
                     break
                 except Exception as e2:
@@ -265,7 +328,7 @@ async def generate_speech_for_text(
                     print(f"Offline MMS fallback error: {mms_err}")
 
         if not edge_ok:
-            raise RuntimeError(f"Edge-TTS Online voice failed ({last_error}). Check your internet connection or switch to ⚡ Offline mode.")
+            raise RuntimeError(f"Edge-TTS Online voice failed ({last_error}). Please check your internet connection.")
 
     duration = get_audio_duration(str(raw_path))
     final_filename = raw_filename
@@ -366,13 +429,23 @@ async def generate_batch_tts(
 
     async def process_item(item: SubtitleItem):
         async with sem:
-            # Gentle pacing to prevent Microsoft WebSocket rate-limiting and WinError 10054
-            await asyncio.sleep(0.08)
+            # Pacing between lines to prevent Microsoft WebSocket rate-limiting and WinError 10054
+            await asyncio.sleep(0.16)
 
-            # Pick voice based on item gender if specific voice not overridden
+            # Pick voice based on item character profile
+            item_gender = getattr(item, "gender", None) or "Female"
+            prof = VOICE_PROFILES.get(item_gender, VOICE_PROFILES.get("Female"))
+
             selected_voice = voice
             if not selected_voice:
-                selected_voice = voice_male if item.gender == "Male" else voice_female
+                if item_gender in VOICE_PROFILES:
+                    selected_voice = prof["voice"]
+                else:
+                    selected_voice = voice_male if item_gender == "Male" else voice_female
+
+            # Modulate pitch and rate for character profile
+            item_pitch = pitch if pitch not in ["+0Hz", "0Hz", ""] else (prof["pitch"] if prof else "+0Hz")
+            item_rate = rate if rate not in ["+0%", "0%", ""] else (prof["rate"] if prof else "+0%")
 
             speech_text = (item.translated_text if (use_translation and item.translated_text) else item.text) or ""
 
@@ -397,14 +470,14 @@ async def generate_batch_tts(
                 res = await generate_speech_for_text(
                     text=speech_text,
                     voice=selected_voice,
-                    rate=rate,
-                    pitch=pitch,
+                    rate=item_rate,
+                    pitch=item_pitch,
                     volume=volume,
                     target_duration=sub_duration,
                     auto_fit=auto_fit,
                     custom_speed=custom_spd,
                     engine=engine,
-                    gender=item.gender or "Female"
+                    gender=item_gender
                 )
                 item.audio_url = res["audio_url"]
                 item.audio_duration = res["duration"]
@@ -430,4 +503,84 @@ async def generate_batch_tts(
             it.audio_end = round(it.start_time + it.audio_duration, 2)
 
     return results
+
+# ==================== Auto Pitch-Preserved Speed-Stretch Engine ====================
+
+def auto_speed_fit_single_sync(
+    audio_path: str,
+    target_duration: float,
+    max_tempo: float = 1.45
+) -> Optional[Dict[str, Any]]:
+    """
+    Time-stretches an existing TTS audio file using FFmpeg atempo (pitch-preserved)
+    so its speaking duration fits within target_duration.
+    Clamps maximum tempo to 1.45x to preserve natural human voice quality.
+    """
+    if not os.path.exists(audio_path):
+        return None
+    cur_dur = get_audio_duration(audio_path)
+    if cur_dur <= 0.05 or target_duration <= 0.05:
+        return None
+
+    needed_tempo = cur_dur / target_duration
+    if needed_tempo <= 1.02:
+        return {
+            "duration": cur_dur,
+            "speed": 1.0,
+            "is_duration_exceeded": False
+        }
+
+    clamped_tempo = min(needed_tempo, max_tempo)
+    unique_id = str(uuid.uuid4())[:10]
+    stretched_filename = f"tts_fit_{unique_id}.mp3"
+    stretched_path = AUDIO_CACHE_DIR / stretched_filename
+
+    if time_stretch_audio(audio_path, str(stretched_path), clamped_tempo):
+        new_dur = get_audio_duration(str(stretched_path))
+        is_exceeded = (new_dur > (target_duration + 0.15))
+        return {
+            "audio_filename": stretched_filename,
+            "audio_url": f"/api/audio/{stretched_filename}",
+            "duration": round(new_dur, 3),
+            "speed": round(clamped_tempo, 2),
+            "is_duration_exceeded": is_exceeded
+        }
+    return None
+
+async def auto_speed_fit_batch(
+    items: List[SubtitleItem],
+    max_tempo: float = 1.45,
+    min_slot_duration: float = 0.4
+) -> List[SubtitleItem]:
+    """
+    Iterates over subtitle items and accelerates clips that exceed their subtitle duration,
+    preserving voice pitch and lip-sync alignment without re-synthesizing TTS from scratch.
+    Ensures strict lip-sync alignment by anchoring audio_start to start_time.
+    """
+    loop = asyncio.get_event_loop()
+
+    def process_item_fit(it: SubtitleItem) -> SubtitleItem:
+        c = it.model_copy()
+        if not c.audio_url or c.audio_status != "ready":
+            return c
+
+        target_dur = max((c.end_time or 0.0) - (c.start_time or 0.0), min_slot_duration)
+        cur_dur = c.audio_duration or 0.0
+
+        # Only stretch if duration exceeds target slot by more than 0.05s
+        if cur_dur > (target_dur + 0.05):
+            fname = Path(c.audio_url).name
+            input_file = str(AUDIO_CACHE_DIR / fname)
+            res = auto_speed_fit_single_sync(input_file, target_dur, max_tempo=max_tempo)
+            if res and "audio_url" in res:
+                c.audio_url = res["audio_url"]
+                c.audio_duration = res["duration"]
+                c.audio_start = c.start_time
+                c.audio_end = round(c.start_time + res["duration"], 2)
+                c.speed = res["speed"]
+                c.is_duration_exceeded = res["is_duration_exceeded"]
+        return c
+
+    tasks = [loop.run_in_executor(None, process_item_fit, it) for it in items]
+    return await asyncio.gather(*tasks)
 

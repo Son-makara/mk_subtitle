@@ -176,8 +176,8 @@ def render_and_burn_video(req: VideoBurnRequest) -> str:
             outline_color=req.outline_color,
             alignment=align,
             margin_v=v_offset,
-            play_res_x=probe.get("width", 1920),
-            play_res_y=probe.get("height", 1080),
+            play_res_x=1080 if getattr(req, "aspect_ratio", "16:9") == "9:16" else probe.get("width", 1920),
+            play_res_y=1920 if getattr(req, "aspect_ratio", "16:9") == "9:16" else probe.get("height", 1080),
             enable_episode_badge=has_episode_badge,
             episode_badge_text=badge_text,
             episode_badge_position=getattr(req, "episode_badge_position", "top_left") or "top_left",
@@ -370,6 +370,16 @@ def render_and_burn_video(req: VideoBurnRequest) -> str:
             filter_chains.append(f"{current_v}split[vbase][vcrop];[vcrop]crop=x={crop_x}:y={crop_y}:w={crop_w}:h={crop_h},avgblur=sizeX=14:sizeY=14[vblur];[vbase][vblur]overlay={over_x}:{over_y}[vdelogo]")
         current_v = "[vdelogo]"
 
+    # 2.5 1-Click 9:16 Vertical Video Mode (TikTok / Reels / Shorts with Blurred Background)
+    if getattr(req, "aspect_ratio", "16:9") == "9:16":
+        filter_chains.append(
+            f"{current_v}split[v_fg_tiktok][v_bg_tiktok];"
+            f"[v_bg_tiktok]scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,avgblur=sizeX=25:sizeY=25,eq=brightness=-0.12[vbg_blur];"
+            f"[v_fg_tiktok]scale=1080:1920:force_original_aspect_ratio=decrease[vfg_scaled];"
+            f"[vbg_blur][vfg_scaled]overlay=(W-w)/2:(H-h)/2[vtiktok]"
+        )
+        current_v = "[vtiktok]"
+
     # 3. Subtitles Burn
     if has_subtitles and temp_ass_path.exists():
         filter_chains.append(f"{current_v}{vf_subtitles}[vsub]")
@@ -427,9 +437,9 @@ def render_and_burn_video(req: VideoBurnRequest) -> str:
     audio_mapping = None
 
     duck_level = max(0.05, min(req.background_ducking_volume, 0.95))
-    duck_ratio = round(max(2.0, min(16.0, 1.0 / duck_level)), 1)
-    attack_ms = max(10, getattr(req, "ducking_attack", 40) or 40)
-    release_ms = max(50, getattr(req, "ducking_release", 350) or 350)
+    duck_ratio = round(max(4.0, min(16.0, 1.0 / duck_level)), 1)
+    attack_ms = max(10, getattr(req, "ducking_attack", 25) or 25)
+    release_ms = max(50, getattr(req, "ducking_release", 280) or 280)
     use_smart_ducking = getattr(req, "smart_ducking", True)
 
     # BGM Fader filter
@@ -464,7 +474,7 @@ def render_and_burn_video(req: VideoBurnRequest) -> str:
                     f"{orig_a_in}volume=1.0[orig_bg];"
                     f"[orig_bg][bgmv]amix=inputs=2:normalize=0[bg_all];"
                     f"{dubbed_a_in}asplit=2[dub_sc][dub_mix];"
-                    f"[bg_all][dub_sc]sidechaincompress=threshold=0.03:ratio={duck_ratio}:attack={attack_ms}:release={release_ms}[ducked_bg];"
+                    f"[bg_all][dub_sc]sidechaincompress=threshold=0.012:ratio={duck_ratio}:attack={attack_ms}:release={release_ms}[ducked_bg];"
                     f"[ducked_bg][dub_mix]amix=inputs=2:duration=first:normalize=0[aout]"
                 )
             else:
@@ -476,7 +486,7 @@ def render_and_burn_video(req: VideoBurnRequest) -> str:
             if use_smart_ducking:
                 filter_chains.append(
                     f"{dubbed_a_in}asplit=2[dub_sc][dub_mix];"
-                    f"[bgmv][dub_sc]sidechaincompress=threshold=0.03:ratio={duck_ratio}:attack={attack_ms}:release={release_ms}[ducked_bg];"
+                    f"[bgmv][dub_sc]sidechaincompress=threshold=0.012:ratio={duck_ratio}:attack={attack_ms}:release={release_ms}[ducked_bg];"
                     f"[ducked_bg][dub_mix]amix=inputs=2:duration=first:normalize=0[aout]"
                 )
             else:
@@ -490,7 +500,7 @@ def render_and_burn_video(req: VideoBurnRequest) -> str:
             if use_smart_ducking:
                 filter_chains.append(
                     f"{dubbed_a_in}asplit=2[dub_sc][dub_mix];"
-                    f"{orig_a_in}[dub_sc]sidechaincompress=threshold=0.03:ratio={duck_ratio}:attack={attack_ms}:release={release_ms}[ducked_orig];"
+                    f"{orig_a_in}[dub_sc]sidechaincompress=threshold=0.012:ratio={duck_ratio}:attack={attack_ms}:release={release_ms}[ducked_orig];"
                     f"[ducked_orig][dub_mix]amix=inputs=2:duration=first:normalize=0[aout]"
                 )
             else:

@@ -6,7 +6,7 @@ export default function ShortcutsModal({ isOpen, onClose }) {
 
   const shortcutSections = [
     {
-      title: '🎬 VLC Playback & Navigation',
+      title: '🎬 Video Playback & Navigation',
       shortcuts: [
         { keys: ['Space'], desc: 'Play / Pause video' },
         { keys: ['F'], desc: 'Toggle Fullscreen cinema mode', highlight: true },

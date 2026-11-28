@@ -129,18 +129,28 @@ def resolve_media_file(filename: Optional[str] = None, require_video: bool = Fal
 
     raise FileNotFoundError(f"Video file '{filename or 'unknown'}' not found on server or disk. Please select or upload the video.")
 
-def extract_audio_for_whisper(video_path: Path, output_wav: Path) -> bool:
+def extract_audio_for_whisper(
+    video_path: Path,
+    output_wav: Path,
+    start_time: Optional[float] = None,
+    end_time: Optional[float] = None
+) -> bool:
     """Extracts 16kHz mono audio optimized for Whisper STT and voice pitch analysis"""
-    cmd = [
-        FFMPEG_PATH, "-y",
-        "-i", str(video_path),
+    cmd = [FFMPEG_PATH, "-y"]
+    if start_time is not None and start_time > 0:
+        cmd.extend(["-ss", f"{start_time:.3f}"])
+    cmd.extend(["-i", str(video_path)])
+    if end_time is not None and end_time > (start_time or 0):
+        duration = end_time - (start_time or 0)
+        cmd.extend(["-t", f"{duration:.3f}"])
+    cmd.extend([
         "-vn",
         "-threads", "0",
         "-acodec", "pcm_s16le",
         "-ar", "16000",
         "-ac", "1",
         str(output_wav)
-    ]
+    ])
     res = subprocess.run(
         cmd,
         stdout=subprocess.PIPE,
@@ -403,7 +413,8 @@ def _patch_av_open():
 def run_faster_whisper_transcribe_sync(
     audio_path: str,
     model_size: str = "base",
-    language: Optional[str] = None
+    language: Optional[str] = None,
+    vad_filter: bool = False
 ) -> Tuple[List[SubtitleItem], str]:
     """
     High-speed CTranslate2-based Whisper transcription (4x faster, lower memory,
@@ -452,18 +463,39 @@ def run_faster_whisper_transcribe_sync(
         import soundfile as sf
         full_audio, sample_rate = sf.read(audio_path)
     except Exception as e:
-        print(f"Warning: could not read audio for gender classification: {e}")
+        # Fallback using ffmpeg if audio_path is an MP4/MKV video container
+        try:
+            import io
+            cmd = [
+                FFMPEG_PATH, "-v", "quiet", "-y",
+                "-i", str(audio_path),
+                "-f", "wav", "-ar", "16000", "-ac", "1",
+                "pipe:1"
+            ]
+            res = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=True, creationflags=SUBPROCESS_FLAGS)
+            import soundfile as sf
+            full_audio, sample_rate = sf.read(io.BytesIO(res.stdout))
+        except Exception as e2:
+            print(f"Warning: could not read audio for gender classification: {e2}")
 
     lang_param = None if (not language or language == "auto") else language
     try:
-        segments, info = model.transcribe(
-            audio_path,
-            language=lang_param,
-            word_timestamps=True,
-            beam_size=5,
-            vad_filter=True,
-            vad_parameters=dict(min_silence_duration_ms=500)
-        )
+        transcribe_kwargs = {
+            "language": lang_param,
+            "word_timestamps": True,
+            "beam_size": 5,
+            "condition_on_previous_text": False,
+            "no_speech_threshold": 0.6,
+            "vad_filter": vad_filter
+        }
+        if vad_filter:
+            transcribe_kwargs["vad_parameters"] = dict(
+                threshold=0.3,
+                min_speech_duration_ms=200,
+                min_silence_duration_ms=400
+            )
+
+        segments, info = model.transcribe(audio_path, **transcribe_kwargs)
     except Exception as tr_err:
         print(f"Notice: faster-whisper transcribe failed ({tr_err}), falling back to standard Whisper...")
         return _run_standard_whisper_sync(audio_path, model_size, language)
@@ -545,7 +577,20 @@ def _run_standard_whisper_sync(
         import soundfile as sf
         full_audio, sample_rate = sf.read(audio_path)
     except Exception as e:
-        print(f"Warning: could not read audio for gender classification: {e}")
+        # Fallback using ffmpeg if audio_path is an MP4/MKV video container
+        try:
+            import io
+            cmd = [
+                FFMPEG_PATH, "-v", "quiet", "-y",
+                "-i", str(audio_path),
+                "-f", "wav", "-ar", "16000", "-ac", "1",
+                "pipe:1"
+            ]
+            res = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=True, creationflags=SUBPROCESS_FLAGS)
+            import soundfile as sf
+            full_audio, sample_rate = sf.read(io.BytesIO(res.stdout))
+        except Exception as e2:
+            print(f"Warning: could not read audio for gender classification: {e2}")
 
     # Transcribe with word timestamps for tight, accurate voice synchronization
     try:
@@ -599,7 +644,8 @@ def run_whisper_transcribe_sync(
     audio_path: str,
     model_size: str = "base",
     language: Optional[str] = None,
-    engine: str = "faster-whisper"
+    engine: str = "faster-whisper",
+    vad_filter: bool = False
 ) -> Tuple[List[SubtitleItem], str]:
     """
     Transcribes audio using faster-whisper by default (4x faster CTranslate2)
@@ -607,7 +653,7 @@ def run_whisper_transcribe_sync(
     """
     if engine == "faster-whisper":
         try:
-            return run_faster_whisper_transcribe_sync(audio_path, model_size, language)
+            return run_faster_whisper_transcribe_sync(audio_path, model_size, language, vad_filter)
         except Exception as e:
             print(f"faster-whisper notice ({e}), falling back to standard Whisper...")
 
@@ -617,7 +663,10 @@ async def transcribe_video_whisper(
     video_filename: Optional[str] = None,
     model_size: str = "base",
     language: Optional[str] = None,
-    engine: str = "faster-whisper"
+    engine: str = "faster-whisper",
+    vad_filter: bool = False,
+    start_time: Optional[float] = None,
+    end_time: Optional[float] = None
 ):
     try:
         _ensure_whisper_assets_patched()
@@ -629,13 +678,19 @@ async def transcribe_video_whisper(
     temp_wav = AUDIO_CACHE_DIR / f"stt_temp_{uuid.uuid4().hex[:8]}.wav"
     try:
         loop = asyncio.get_event_loop()
-        extracted = await loop.run_in_executor(None, extract_audio_for_whisper, video_path, temp_wav)
+        extracted = await loop.run_in_executor(
+            None, extract_audio_for_whisper, video_path, temp_wav, start_time, end_time
+        )
         if not extracted or not temp_wav.exists():
             raise RuntimeError(f"Failed to extract audio stream from {video_path.name}.")
 
         items, detected_lang = await loop.run_in_executor(
-            None, run_whisper_transcribe_sync, str(temp_wav), model_size, language, engine
+            None, run_whisper_transcribe_sync, str(temp_wav), model_size, language, engine, vad_filter
         )
+        if start_time is not None and start_time > 0 and items:
+            for it in items:
+                it.start_time = round(it.start_time + start_time, 2)
+                it.end_time = round(it.end_time + start_time, 2)
         return items, detected_lang
     finally:
         if temp_wav.exists():

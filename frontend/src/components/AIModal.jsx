@@ -17,6 +17,7 @@ export default function AIModal({
   const [engine, setEngine] = useState('faster-whisper');
   const [whisperLang, setWhisperLang] = useState('auto');
   const [autoTranslateKhmer, setAutoTranslateKhmer] = useState(true);
+  const [vadFilter, setVadFilter] = useState(false);
 
   // Translation settings
   const [provider, setProvider] = useState('google_free'); // google_free or gemini
@@ -24,6 +25,7 @@ export default function AIModal({
   const [targetLang, setTargetLang] = useState('km');
   const [geminiApiKey, setGeminiApiKey] = useState(() => localStorage.getItem('mk_gemini_api_key') || '');
   const [isBackendGeminiConnected, setIsBackendGeminiConnected] = useState(false);
+  const [dubFit, setDubFit] = useState(true);
 
   useEffect(() => {
     if (isOpen) {
@@ -48,7 +50,8 @@ export default function AIModal({
       provider,
       source_lang: sourceLang,
       target_lang: targetLang,
-      gemini_api_key: geminiApiKey || null
+      gemini_api_key: geminiApiKey || null,
+      dub_fit: dubFit
     });
   };
 
@@ -248,24 +251,46 @@ export default function AIModal({
               </select>
             </div>
 
-            <label
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                gap: '8px',
-                fontSize: '12px',
-                color: 'var(--text-primary)',
-                cursor: 'pointer'
-              }}
-            >
-              <input
-                type="checkbox"
-                checked={autoTranslateKhmer}
-                onChange={(e) => setAutoTranslateKhmer(e.target.checked)}
-                style={{ accentColor: 'var(--accent-primary)', width: '14px', height: '14px' }}
-              />
-              <span>Automatically translate transcribed speech to Khmer (for dubbing)</span>
-            </label>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+              <label
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: '8px',
+                  fontSize: '12px',
+                  color: 'var(--text-primary)',
+                  cursor: 'pointer'
+                }}
+              >
+                <input
+                  type="checkbox"
+                  checked={autoTranslateKhmer}
+                  onChange={(e) => setAutoTranslateKhmer(e.target.checked)}
+                  style={{ accentColor: 'var(--accent-primary)', width: '14px', height: '14px' }}
+                />
+                <span>Automatically translate transcribed speech to Khmer (for dubbing)</span>
+              </label>
+
+              <label
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: '8px',
+                  fontSize: '12px',
+                  color: 'var(--text-muted)',
+                  cursor: 'pointer'
+                }}
+                title="When unchecked (recommended), Whisper hears faint voices and speech through loud BGM and rain sound effects without discarding lines."
+              >
+                <input
+                  type="checkbox"
+                  checked={vadFilter}
+                  onChange={(e) => setVadFilter(e.target.checked)}
+                  style={{ accentColor: 'var(--accent-primary)', width: '14px', height: '14px' }}
+                />
+                <span>Aggressive VAD Filter (Leave unchecked to capture all dialogue through loud BGM)</span>
+              </label>
+            </div>
 
             {isProcessing && (
               <div
@@ -296,7 +321,8 @@ export default function AIModal({
                     model_size: modelSize,
                     engine: engine,
                     language: whisperLang,
-                    auto_translate_to_khmer: autoTranslateKhmer
+                    auto_translate_to_khmer: autoTranslateKhmer,
+                    vad_filter: vadFilter
                   })
                 }
                 className="btn-primary"
@@ -454,6 +480,37 @@ export default function AIModal({
                 </select>
               </div>
             </div>
+
+            {/* AI Dub-Fit Timing Match Checkbox */}
+            <label
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                gap: '10px',
+                cursor: 'pointer',
+                backgroundColor: dubFit ? 'rgba(99, 102, 241, 0.12)' : 'var(--bg-tertiary)',
+                padding: '10px 14px',
+                borderRadius: '8px',
+                border: `1px solid ${dubFit ? 'rgba(99, 102, 241, 0.4)' : 'var(--border-color)'}`,
+                transition: 'all 0.15s ease'
+              }}
+            >
+              <input
+                type="checkbox"
+                checked={dubFit}
+                onChange={(e) => setDubFit(e.target.checked)}
+                style={{ accentColor: 'var(--accent-color)', width: '16px', height: '16px', cursor: 'pointer' }}
+              />
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '2px' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '13px', fontWeight: 600, color: dubFit ? '#fff' : 'var(--text-muted)' }}>
+                  <span>⚡ AI Dub-Fit Mode (Lip-Sync Timing Match)</span>
+                  <span style={{ fontSize: '10px', backgroundColor: '#4f46e5', color: '#fff', padding: '1px 6px', borderRadius: '4px' }}>Recommended</span>
+                </div>
+                <span style={{ fontSize: '11px', color: 'var(--text-muted)' }}>
+                  Condenses Khmer dialogue to fit character speech timing so voiceover doesn't collide with the next subtitle line.
+                </span>
+              </div>
+            </label>
 
             <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '8px', marginTop: '12px' }}>
               <button onClick={onClose} className="btn-secondary" disabled={isProcessing}>

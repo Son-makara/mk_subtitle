@@ -10,10 +10,58 @@ import {
   RotateCcw,
   CheckCircle2,
   Clock,
-  Filter
+  Filter,
+  Scissors,
+  Zap
 } from 'lucide-react';
 import { formatTime } from '../utils/time_formatter';
 import { computeAudioOverlaps } from '../utils/audio_aligner';
+
+// ✂️ Smart Khmer Auto-Line Break Algorithm (Wraps long sentences into 2 lines cleanly at punctuation/spaces/consonants)
+export function smartWrapKhmerText(text, maxChars = 36) {
+  if (!text || typeof text !== 'string' || text.length <= maxChars) return text;
+  if (text.includes('\n')) return text;
+
+  const targetSplit = Math.floor(text.length / 2);
+  const searchRange = Math.min(16, Math.floor(text.length / 3));
+
+  let bestIdx = -1;
+  let bestDistance = 999;
+  const breakChars = [' ', '\u200b', '។', '?', '!', ',', '៖', '—'];
+
+  for (let i = targetSplit - searchRange; i <= targetSplit + searchRange; i++) {
+    if (i < 0 || i >= text.length) continue;
+    if (breakChars.includes(text[i])) {
+      const dist = Math.abs(i - targetSplit);
+      if (dist < bestDistance) {
+        bestDistance = dist;
+        bestIdx = (text[i] === ' ' || text[i] === '\u200b') ? i : i + 1;
+      }
+    }
+  }
+
+  if (bestIdx === -1) {
+    const khmerConsonantRegex = /[\u1780-\u17B3]/;
+    for (let i = targetSplit - searchRange; i <= targetSplit + searchRange; i++) {
+      if (i <= 0 || i >= text.length) continue;
+      if (text[i - 1] !== '\u17D2' && khmerConsonantRegex.test(text[i])) {
+        const dist = Math.abs(i - targetSplit);
+        if (dist < bestDistance) {
+          bestDistance = dist;
+          bestIdx = i;
+        }
+      }
+    }
+  }
+
+  if (bestIdx > 0 && bestIdx < text.length) {
+    const part1 = text.slice(0, bestIdx).trim();
+    const part2 = text.slice(bestIdx).trim();
+    return `${part1}\n${part2}`;
+  }
+
+  return text;
+}
 
 export default function SubtitleDataTable({
   subtitles,
@@ -28,6 +76,12 @@ export default function SubtitleDataTable({
   onTranslateClick,
   onOpenTranslateModal,
   isTranslating,
+  onDubFitClick,
+  isDubFitting = false,
+  castMembers = [],
+  onOpenCastModal,
+  onAutoSpeedFit,
+  isSpeedFitting = false,
   onGenerateAudioClick,
   isGeneratingAudio = false,
   ttsEngine = 'edge-tts',
@@ -36,6 +90,7 @@ export default function SubtitleDataTable({
   onOpenWhisperModal,
   hasVideoLoaded,
   onAutoFixOverlaps,
+  onResetAudioAlignment,
   onMergeSelected,
   onAutoMergeSameSpeaker
 }) {
@@ -46,6 +101,10 @@ export default function SubtitleDataTable({
   // Detect and track consecutive audio speech overlaps
   const { overlapMap, totalOverlaps } = useMemo(() => {
     return computeAudioOverlaps(subtitles);
+  }, [subtitles]);
+
+  const exceededCount = useMemo(() => {
+    return subtitles.filter((s) => s.audio_url && s.is_duration_exceeded).length;
   }, [subtitles]);
 
   // Calculate audio status counts
@@ -136,6 +195,29 @@ export default function SubtitleDataTable({
     if (onGenerateAudioClick) {
       onGenerateAudioClick('selected', ttsEngine);
     }
+  };
+
+  // ✂️ Smart Khmer Auto-Wrap Handler for Long Subtitle Lines (> 36 chars)
+  const handleAutoWrapLines = () => {
+    const targets = (selectedIds.length > 0 && selectedIds.length < subtitles.length)
+      ? subtitles.filter((s) => selectedIds.includes(s.id))
+      : subtitles;
+
+    targets.forEach((item) => {
+      const current = (item.translated_text !== undefined && item.translated_text !== null)
+        ? item.translated_text
+        : item.text;
+      if (current && current.length > 36 && !current.includes('\n')) {
+        const wrapped = smartWrapKhmerText(current, 36);
+        if (wrapped !== current) {
+          if (item.translated_text !== undefined && item.translated_text !== null) {
+            onUpdateSubtitle(item.id, { translated_text: wrapped });
+          } else {
+            onUpdateSubtitle(item.id, { text: wrapped });
+          }
+        }
+      }
+    });
   };
 
   const handleRowClick = (item, index, e) => {
@@ -263,24 +345,24 @@ export default function SubtitleDataTable({
 
         {/* Right Side Actions: Auto-Merge Speaker, Google Translate, Generate Audio & Voice Selection */}
         {subtitles.length > 0 && (
-          <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '4px', flexWrap: 'wrap' }}>
             {/* Auto-Merge Same Speaker Dialogue Button */}
             {onAutoMergeSameSpeaker && subtitles.length > 1 && (
               <button
                 type="button"
                 onClick={() => onAutoMergeSameSpeaker(1.0)}
                 style={{
-                  padding: '6px 10px',
-                  fontSize: '11px',
+                  padding: '2px 7px',
+                  fontSize: '10px',
                   fontWeight: 600,
-                  borderRadius: '6px',
+                  borderRadius: '5px',
                   border: '1px solid rgba(168, 85, 247, 0.4)',
                   backgroundColor: 'rgba(168, 85, 247, 0.15)',
                   color: '#c084fc',
                   cursor: 'pointer',
                   display: 'inline-flex',
                   alignItems: 'center',
-                  gap: '5px',
+                  gap: '4px',
                   transition: 'all 0.15s ease'
                 }}
                 onMouseEnter={(e) => {
@@ -291,8 +373,66 @@ export default function SubtitleDataTable({
                 }}
                 title="Automatically merge consecutive lines spoken by the same character (gap ≤ 1.0s)"
               >
-                <Users size={12} style={{ color: '#c084fc' }} />
-                <span>Auto-Merge Speaker</span>
+                <Users size={11} style={{ color: '#c084fc' }} />
+                <span>Auto-Merge</span>
+              </button>
+            )}
+
+            {/* 🎭 Series Cast Manager Button */}
+            {onOpenCastModal && (
+              <button
+                type="button"
+                onClick={onOpenCastModal}
+                style={{
+                  padding: '2px 7px',
+                  fontSize: '10px',
+                  fontWeight: 600,
+                  borderRadius: '5px',
+                  border: '1px solid rgba(124, 58, 237, 0.45)',
+                  backgroundColor: 'rgba(124, 58, 237, 0.15)',
+                  color: '#c4b5fd',
+                  cursor: 'pointer',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '4px',
+                  transition: 'all 0.15s ease'
+                }}
+                title="Series Cast Manager: Character personas across episodes"
+              >
+                <Users size={11} style={{ color: '#c4b5fd' }} />
+                <span>Cast ({castMembers.length})</span>
+              </button>
+            )}
+
+            {/* ✂️ Smart Khmer Auto-Wrap Long Lines Button */}
+            {subtitles.length > 0 && (
+              <button
+                type="button"
+                onClick={handleAutoWrapLines}
+                style={{
+                  padding: '2px 7px',
+                  fontSize: '10px',
+                  fontWeight: 600,
+                  borderRadius: '5px',
+                  border: '1px solid rgba(245, 158, 11, 0.4)',
+                  backgroundColor: 'rgba(245, 158, 11, 0.15)',
+                  color: '#fbbf24',
+                  cursor: 'pointer',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '4px',
+                  transition: 'all 0.15s ease'
+                }}
+                onMouseEnter={(e) => {
+                  e.currentTarget.style.backgroundColor = 'rgba(245, 158, 11, 0.25)';
+                }}
+                onMouseLeave={(e) => {
+                  e.currentTarget.style.backgroundColor = 'rgba(245, 158, 11, 0.15)';
+                }}
+                title="✂️ Smart Auto-Wrap: កាត់បន្ទាត់អក្សរខ្មែរដែលវែងពេក (> 36 តួអក្សរ) ជា ២ ជួរស្អាត មិនបាំងវីដេអូ"
+              >
+                <Scissors size={11} style={{ color: '#fbbf24' }} />
+                <span>Wrap</span>
               </button>
             )}
             {/* Google Translate Button Group */}
@@ -300,9 +440,9 @@ export default function SubtitleDataTable({
               style={{
                 display: 'inline-flex',
                 alignItems: 'center',
-                borderRadius: '6px',
+                borderRadius: '5px',
                 overflow: 'hidden',
-                boxShadow: '0 2px 6px rgba(37, 99, 235, 0.3)'
+                boxShadow: '0 1px 4px rgba(37, 99, 235, 0.3)'
               }}
             >
               <button
@@ -310,12 +450,12 @@ export default function SubtitleDataTable({
                 onClick={() => onTranslateClick && onTranslateClick(selectedIds.length > 0 && selectedIds.length < subtitles.length ? 'selected' : 'all')}
                 disabled={isTranslating}
                 style={{
-                  padding: '6px 11px',
-                  fontSize: '11px',
+                  padding: '2px 8px',
+                  fontSize: '10px',
                   fontWeight: 600,
                   display: 'inline-flex',
                   alignItems: 'center',
-                  gap: '6px',
+                  gap: '4px',
                   backgroundColor: isTranslating ? '#1d4ed8' : '#2563eb',
                   color: '#fff',
                   border: 'none',
@@ -330,15 +470,15 @@ export default function SubtitleDataTable({
                 }
               >
                 {isTranslating ? (
-                  <Loader2 size={13} className="animate-spin" />
+                  <Loader2 size={11} className="animate-spin" />
                 ) : (
-                  <Languages size={13} />
+                  <Languages size={11} />
                 )}
                 {isTranslating
                   ? 'Translating...'
                   : selectedIds.length > 0 && selectedIds.length < subtitles.length
-                  ? `Translate Selected (${selectedIds.length})`
-                  : `Google Translate to Khmer (${subtitles.length})`}
+                  ? `Translate (${selectedIds.length})`
+                  : `Translate 🇰🇭 (${subtitles.length})`}
               </button>
 
               {/* If subset selected, provide a quick 'All' translation shortcut */}
@@ -348,8 +488,8 @@ export default function SubtitleDataTable({
                   onClick={() => onTranslateClick && onTranslateClick('all')}
                   disabled={isTranslating}
                   style={{
-                    padding: '6px 8px',
-                    fontSize: '10px',
+                    padding: '2px 5px',
+                    fontSize: '9px',
                     fontWeight: 600,
                     backgroundColor: '#1d4ed8',
                     color: '#bfdbfe',
@@ -370,8 +510,8 @@ export default function SubtitleDataTable({
                   onClick={onOpenTranslateModal}
                   disabled={isTranslating}
                   style={{
-                    padding: '6px 8px',
-                    fontSize: '11px',
+                    padding: '2px 5px',
+                    fontSize: '10px',
                     backgroundColor: isTranslating ? '#1e40af' : '#1d4ed8',
                     color: '#bfdbfe',
                     border: 'none',
@@ -383,173 +523,219 @@ export default function SubtitleDataTable({
                   }}
                   title="Advanced AI Translation Settings (Gemini API & Languages)"
                 >
-                  <Sparkles size={12} />
+                  <Sparkles size={11} />
                 </button>
               )}
             </div>
 
-            {/* Clear Separation: Online (Edge-TTS Cloud) vs Offline (Meta MMS Local) */}
-            <div
-              style={{
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: '6px',
-                backgroundColor: 'rgba(15, 23, 42, 0.5)',
-                padding: '3px 4px',
-                borderRadius: '8px',
-                border: '1px solid var(--border-light)'
-              }}
-            >
-              {/* Button 1: 🌐 Generate Online (Piseth/Sreymom Natural Studio Voice) */}
+            {/* AI Dub-Fit Polish Button Group */}
+            {onDubFitClick && (
+              <div
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  borderRadius: '5px',
+                  overflow: 'hidden',
+                  boxShadow: '0 1px 4px rgba(124, 58, 237, 0.25)'
+                }}
+              >
+                <button
+                  type="button"
+                  onClick={() => onDubFitClick(selectedIds.length > 0 && selectedIds.length < subtitles.length ? 'selected' : 'all')}
+                  disabled={isTranslating || isDubFitting}
+                  style={{
+                    padding: '2px 8px',
+                    fontSize: '10px',
+                    fontWeight: 600,
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: '4px',
+                    backgroundColor: isDubFitting ? '#6d28d9' : '#7c3aed',
+                    color: '#fff',
+                    border: 'none',
+                    cursor: isTranslating || isDubFitting ? 'not-allowed' : 'pointer',
+                    opacity: isTranslating || isDubFitting ? 0.8 : 1,
+                    transition: 'background-color 0.15s ease'
+                  }}
+                  title={
+                    selectedIds.length > 0 && selectedIds.length < subtitles.length
+                      ? `Dub-Fit Polish: Condense ${selectedIds.length} selected lines to fit speaking durations`
+                      : `Dub-Fit Polish: Condense all ${subtitles.length} lines to fit speaking durations`
+                  }
+                >
+                  {isDubFitting ? (
+                    <Loader2 size={11} className="animate-spin" />
+                  ) : (
+                    <Zap size={11} />
+                  )}
+                  {isDubFitting
+                    ? 'Fitting...'
+                    : selectedIds.length > 0 && selectedIds.length < subtitles.length
+                    ? `Dub-Fit (${selectedIds.length})`
+                    : '⚡ Dub-Fit'}
+                </button>
+
+                {totalOverlaps > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => onDubFitClick('overlapping')}
+                    disabled={isTranslating || isDubFitting}
+                    style={{
+                      padding: '2px 5px',
+                      fontSize: '9px',
+                      fontWeight: 600,
+                      backgroundColor: '#5b21b6',
+                      color: '#fed7aa',
+                      border: 'none',
+                      borderLeft: '1px solid rgba(255, 255, 255, 0.25)',
+                      cursor: isTranslating || isDubFitting ? 'not-allowed' : 'pointer'
+                    }}
+                    title={`Dub-Fit only the ${totalOverlaps} lines with audio duration collisions`}
+                  >
+                    Fit ({totalOverlaps})
+                  </button>
+                )}
+              </div>
+            )}
+
+            {/* 🎯 Lip-Sync Snap Button */}
+            {onResetAudioAlignment && subtitles.some((it) => it.audio_url || it.audio_status === 'ready') && (
               <button
                 type="button"
-                onClick={() => {
-                  if (onTtsEngineChange) onTtsEngineChange('edge-tts');
-                  if (onGenerateAudioClick) onGenerateAudioClick(selectedIds.length > 0 && selectedIds.length < subtitles.length ? 'selected' : 'all', 'edge-tts');
-                }}
-                disabled={isGeneratingAudio || subtitles.length === 0}
+                onClick={onResetAudioAlignment}
                 style={{
-                  padding: '6px 12px',
-                  fontSize: '11px',
+                  padding: '2px 7px',
+                  fontSize: '10px',
                   fontWeight: 600,
                   display: 'inline-flex',
                   alignItems: 'center',
-                  gap: '6px',
-                  borderRadius: '6px',
-                  border: ttsEngine === 'edge-tts' ? '1px solid #3b82f6' : '1px solid rgba(59, 130, 246, 0.4)',
-                  backgroundColor: isGeneratingAudio && ttsEngine === 'edge-tts'
-                    ? '#1d4ed8'
-                    : ttsEngine === 'edge-tts'
-                    ? '#2563eb'
-                    : 'rgba(37, 99, 235, 0.2)',
-                  color: '#ffffff',
-                  cursor: isGeneratingAudio || subtitles.length === 0 ? 'not-allowed' : 'pointer',
-                  opacity: isGeneratingAudio || subtitles.length === 0 ? 0.65 : 1,
-                  boxShadow: ttsEngine === 'edge-tts' ? '0 2px 8px rgba(37, 99, 235, 0.4)' : 'none',
+                  gap: '4px',
+                  backgroundColor: 'rgba(59, 130, 246, 0.18)',
+                  color: '#93c5fd',
+                  border: '1px solid rgba(59, 130, 246, 0.45)',
+                  borderRadius: '5px',
+                  cursor: 'pointer',
                   transition: 'all 0.15s ease'
                 }}
-                title="Microsoft Cloud Neural Voice (Piseth & Sreymom) - Natural studio quality, highly recommended!"
+                title="🎯 Snap Audio to Video (Strict Lip-Sync): Aligns all audio speech to start on time with video"
               >
-                {isGeneratingAudio && ttsEngine === 'edge-tts' ? (
-                  <Loader2 size={13} className="animate-spin" />
-                ) : (
-                  <Volume2 size={13} />
-                )}
-                <span>
-                  🌐 Piseth / Sreymom ({selectedIds.length > 0 && selectedIds.length < subtitles.length ? selectedIds.length : subtitles.length})
-                </span>
-                <span style={{ fontSize: '9px', opacity: 0.95, padding: '1px 5px', borderRadius: '3px', backgroundColor: 'rgba(0,0,0,0.3)', fontWeight: 700, color: '#93c5fd' }}>
-                  Best
-                </span>
+                <Clock size={11} />
+                <span>Lip-Sync</span>
               </button>
+            )}
 
-              {/* Button 2: ⚡ Generate Offline (Meta MMS Khmer 100% Local PC) */}
+            {/* ⚡ Auto Speed-Stretch Fit Button */}
+            {onAutoSpeedFit && (
               <button
                 type="button"
-                onClick={() => {
-                  if (onTtsEngineChange) onTtsEngineChange('mms-offline');
-                  if (onGenerateAudioClick) onGenerateAudioClick(selectedIds.length > 0 && selectedIds.length < subtitles.length ? 'selected' : 'all', 'mms-offline');
-                }}
-                disabled={isGeneratingAudio || subtitles.length === 0}
+                onClick={() =>
+                  onAutoSpeedFit(
+                    selectedIds.length > 0 && selectedIds.length < subtitles.length
+                      ? 'selected'
+                      : totalOverlaps > 0 || exceededCount > 0
+                      ? 'exceeded'
+                      : 'all'
+                  )
+                }
+                disabled={isSpeedFitting}
                 style={{
-                  padding: '6px 10px',
-                  fontSize: '11px',
-                  fontWeight: 500,
+                  padding: '2px 7px',
+                  fontSize: '10px',
+                  fontWeight: 600,
                   display: 'inline-flex',
                   alignItems: 'center',
-                  gap: '5px',
-                  borderRadius: '6px',
-                  border: ttsEngine === 'mms-offline' ? '1px solid #10b981' : '1px solid rgba(16, 185, 129, 0.2)',
-                  backgroundColor: isGeneratingAudio && ttsEngine === 'mms-offline'
-                    ? '#047857'
-                    : ttsEngine === 'mms-offline'
-                    ? '#059669'
-                    : 'rgba(16, 185, 129, 0.08)',
-                  color: ttsEngine === 'mms-offline' ? '#ffffff' : '#6ee7b7',
-                  cursor: isGeneratingAudio || subtitles.length === 0 ? 'not-allowed' : 'pointer',
-                  opacity: isGeneratingAudio || subtitles.length === 0 ? 0.65 : 0.85,
+                  gap: '4px',
+                  backgroundColor: isSpeedFitting ? 'rgba(16, 185, 129, 0.4)' : 'rgba(16, 185, 129, 0.18)',
+                  color: '#6ee7b7',
+                  border: '1px solid rgba(16, 185, 129, 0.45)',
+                  borderRadius: '5px',
+                  cursor: isSpeedFitting ? 'not-allowed' : 'pointer',
                   transition: 'all 0.15s ease'
                 }}
-                title="Meta MMS-TTS Khmer (100% Offline, runs locally on PC - Robotic fallback)"
+                title="Auto Pitch-Preserved Speed-Stretch: Accelerate audio tempo so it fits 100% inside speech slot"
               >
-                {isGeneratingAudio && ttsEngine === 'mms-offline' ? (
-                  <Loader2 size={13} className="animate-spin" />
-                ) : (
-                  <Sparkles size={13} />
-                )}
+                {isSpeedFitting ? <Loader2 size={11} className="animate-spin" /> : <Clock size={11} />}
                 <span>
-                  ⚡ Offline ({selectedIds.length > 0 && selectedIds.length < subtitles.length ? selectedIds.length : subtitles.length})
-                </span>
-                <span style={{ fontSize: '9px', opacity: 0.75, padding: '1px 4px', borderRadius: '3px', backgroundColor: 'rgba(0,0,0,0.2)' }}>
-                  Robotic
+                  {isSpeedFitting
+                    ? 'Fitting...'
+                    : selectedIds.length > 0 && selectedIds.length < subtitles.length
+                    ? `Speed-Fit (${selectedIds.length})`
+                    : exceededCount > 0
+                    ? `Speed-Fit (${exceededCount})`
+                    : 'Speed-Fit'}
                 </span>
               </button>
-            </div>
+            )}
 
-            {/* Set All Voices */}
-            <div style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '11px', marginLeft: '4px' }}>
-              <span
-                style={{
-                  color: 'var(--text-muted)',
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: '3px'
-                }}
-              >
-                <Users size={13} /> Set all:
+            {/* Online Studio Dubbing (Edge-TTS Cloud Neural Voice) */}
+            <button
+              type="button"
+              onClick={() => {
+                if (onTtsEngineChange) onTtsEngineChange('edge-tts');
+                if (onGenerateAudioClick) onGenerateAudioClick(selectedIds.length > 0 && selectedIds.length < subtitles.length ? 'selected' : 'all', 'edge-tts');
+              }}
+              disabled={isGeneratingAudio || subtitles.length === 0}
+              style={{
+                padding: '2px 9px',
+                fontSize: '10px',
+                fontWeight: 700,
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '5px',
+                borderRadius: '5px',
+                border: '1px solid #3b82f6',
+                backgroundColor: isGeneratingAudio ? '#1d4ed8' : '#2563eb',
+                color: '#ffffff',
+                cursor: isGeneratingAudio || subtitles.length === 0 ? 'not-allowed' : 'pointer',
+                opacity: isGeneratingAudio || subtitles.length === 0 ? 0.65 : 1,
+                boxShadow: '0 1px 6px rgba(37, 99, 235, 0.4)',
+                transition: 'all 0.15s ease'
+              }}
+              title="Microsoft Cloud Neural Voice (Piseth & Sreymom) - Natural studio quality, 100% free"
+            >
+              {isGeneratingAudio ? (
+                <Loader2 size={11} className="animate-spin" />
+              ) : (
+                <Volume2 size={11} />
+              )}
+              <span>
+                🎙️ Voice ({selectedIds.length > 0 && selectedIds.length < subtitles.length ? selectedIds.length : subtitles.length})
               </span>
-              <button
-                type="button"
-                onClick={() => onSetAllVoices('Male')}
-                className="btn-secondary"
-                style={{ padding: '2px 8px', fontSize: '10px', color: '#818cf8', borderColor: '#334155' }}
-                title="Set all voice profiles to Piseth (Male)"
-              >
-                Piseth (Male)
-              </button>
-              <button
-                onClick={() => onSetAllVoices('Female')}
-                className="btn-secondary"
-                style={{ padding: '2px 8px', fontSize: '10px', color: '#f472b6', borderColor: '#334155' }}
-                title="Set all voice profiles to Sreymom (Female)"
-              >
-                Sreymom (Female)
-              </button>
-            </div>
+            </button>
           </div>
         )}
       </div>
 
-      {/* Audio Status & Filter Helper Bar */}
+      {/* Audio Status & Filter Helper Bar + Voice Presets */}
       {subtitles.length > 0 && (
         <div
           style={{
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'space-between',
-            padding: '6px 10px',
-            marginBottom: '8px',
+            padding: '3px 8px',
+            marginBottom: '6px',
             backgroundColor: 'var(--bg-panel)',
             border: '1px solid var(--border-color)',
-            borderRadius: '8px',
-            gap: '8px',
+            borderRadius: '6px',
+            gap: '6px',
             flexWrap: 'wrap'
           }}
         >
           {/* Left: Filter Tabs with dynamic counters */}
-          <div style={{ display: 'flex', alignItems: 'center', gap: '5px', flexWrap: 'wrap' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '4px', flexWrap: 'wrap' }}>
             <span
               style={{
-                fontSize: '11px',
+                fontSize: '10px',
                 fontWeight: 600,
                 color: 'var(--text-muted)',
                 display: 'flex',
                 alignItems: 'center',
-                gap: '4px',
+                gap: '3px',
                 marginRight: '2px'
               }}
             >
-              <Filter size={12} /> Filter:
+              <Filter size={11} /> Filter:
             </span>
 
             {/* All */}
@@ -557,21 +743,21 @@ export default function SubtitleDataTable({
               type="button"
               onClick={() => setStatusFilter('all')}
               style={{
-                padding: '3px 8px',
-                fontSize: '11px',
-                fontWeight: statusFilter === 'all' ? 600 : 400,
-                borderRadius: '6px',
+                padding: '2px 6px',
+                fontSize: '10px',
+                fontWeight: statusFilter === 'all' ? 700 : 400,
+                borderRadius: '4px',
                 border: '1px solid',
                 borderColor: statusFilter === 'all' ? 'var(--accent-primary)' : 'var(--border-color)',
-                backgroundColor: statusFilter === 'all' ? 'rgba(79, 70, 229, 0.15)' : 'transparent',
+                backgroundColor: statusFilter === 'all' ? 'rgba(79, 70, 229, 0.2)' : 'transparent',
                 color: statusFilter === 'all' ? 'var(--accent-text)' : 'var(--text-secondary)',
                 cursor: 'pointer',
                 display: 'inline-flex',
                 alignItems: 'center',
-                gap: '4px'
+                gap: '3px'
               }}
             >
-              All <span style={{ opacity: 0.7, fontSize: '10px' }}>({statusCounts.total})</span>
+              All <span style={{ opacity: 0.7, fontSize: '9px' }}>({statusCounts.total})</span>
             </button>
 
             {/* Ready */}
@@ -579,23 +765,23 @@ export default function SubtitleDataTable({
               type="button"
               onClick={() => setStatusFilter('ready')}
               style={{
-                padding: '3px 8px',
-                fontSize: '11px',
-                fontWeight: statusFilter === 'ready' ? 600 : 400,
-                borderRadius: '6px',
+                padding: '2px 6px',
+                fontSize: '10px',
+                fontWeight: statusFilter === 'ready' ? 700 : 400,
+                borderRadius: '4px',
                 border: '1px solid',
                 borderColor: statusFilter === 'ready' ? '#10b981' : 'var(--border-color)',
-                backgroundColor: statusFilter === 'ready' ? 'rgba(16, 185, 129, 0.15)' : 'transparent',
+                backgroundColor: statusFilter === 'ready' ? 'rgba(16, 185, 129, 0.2)' : 'transparent',
                 color: statusFilter === 'ready' ? '#34d399' : 'var(--text-secondary)',
                 cursor: 'pointer',
                 display: 'inline-flex',
                 alignItems: 'center',
-                gap: '4px'
+                gap: '3px'
               }}
               title="Show only lines with ready audio"
             >
-              <CheckCircle2 size={12} style={{ color: '#10b981' }} />
-              Ready <span style={{ opacity: 0.7, fontSize: '10px' }}>({statusCounts.ready})</span>
+              <CheckCircle2 size={10} style={{ color: '#10b981' }} />
+              Ready <span style={{ opacity: 0.7, fontSize: '9px' }}>({statusCounts.ready})</span>
             </button>
 
             {/* Errors - prominently highlighted if > 0 */}
@@ -603,10 +789,10 @@ export default function SubtitleDataTable({
               type="button"
               onClick={() => setStatusFilter('error')}
               style={{
-                padding: '3px 8px',
-                fontSize: '11px',
-                fontWeight: statusFilter === 'error' || statusCounts.error > 0 ? 600 : 400,
-                borderRadius: '6px',
+                padding: '2px 6px',
+                fontSize: '10px',
+                fontWeight: statusFilter === 'error' || statusCounts.error > 0 ? 700 : 400,
+                borderRadius: '4px',
                 border: '1px solid',
                 borderColor:
                   statusFilter === 'error'
@@ -624,16 +810,15 @@ export default function SubtitleDataTable({
                 cursor: 'pointer',
                 display: 'inline-flex',
                 alignItems: 'center',
-                gap: '4px',
-                boxShadow: statusCounts.error > 0 ? '0 0 6px rgba(239, 68, 68, 0.2)' : 'none'
+                gap: '3px'
               }}
               title="Filter to show only failed audio lines"
             >
-              <AlertCircle size={12} style={{ color: '#ef4444' }} />
+              <AlertCircle size={10} style={{ color: '#ef4444' }} />
               Errors{' '}
               <span
                 style={{
-                  fontSize: '10px',
+                  fontSize: '9px',
                   fontWeight: 700,
                   color: statusCounts.error > 0 ? '#ef4444' : 'inherit'
                 }}
@@ -647,10 +832,10 @@ export default function SubtitleDataTable({
               type="button"
               onClick={() => setStatusFilter('pending')}
               style={{
-                padding: '3px 8px',
-                fontSize: '11px',
-                fontWeight: statusFilter === 'pending' ? 600 : 400,
-                borderRadius: '6px',
+                padding: '2px 6px',
+                fontSize: '10px',
+                fontWeight: statusFilter === 'pending' ? 700 : 400,
+                borderRadius: '4px',
                 border: '1px solid',
                 borderColor: statusFilter === 'pending' ? '#eab308' : 'var(--border-color)',
                 backgroundColor: statusFilter === 'pending' ? 'rgba(234, 179, 8, 0.15)' : 'transparent',
@@ -658,12 +843,12 @@ export default function SubtitleDataTable({
                 cursor: 'pointer',
                 display: 'inline-flex',
                 alignItems: 'center',
-                gap: '4px'
+                gap: '3px'
               }}
               title="Show only lines pending audio generation"
             >
-              <Clock size={12} style={{ color: '#eab308' }} />
-              Pending <span style={{ opacity: 0.7, fontSize: '10px' }}>({statusCounts.pending})</span>
+              <Clock size={10} style={{ color: '#eab308' }} />
+              Pending <span style={{ opacity: 0.7, fontSize: '9px' }}>({statusCounts.pending})</span>
             </button>
 
             {/* Generating (if active) */}
@@ -672,20 +857,20 @@ export default function SubtitleDataTable({
                 type="button"
                 onClick={() => setStatusFilter('generating')}
                 style={{
-                  padding: '3px 8px',
-                  fontSize: '11px',
+                  padding: '2px 6px',
+                  fontSize: '10px',
                   fontWeight: 600,
-                  borderRadius: '6px',
+                  borderRadius: '4px',
                   border: '1px solid var(--accent-primary)',
                   backgroundColor: 'rgba(99, 102, 241, 0.15)',
                   color: 'var(--accent-text)',
                   cursor: 'pointer',
                   display: 'inline-flex',
                   alignItems: 'center',
-                  gap: '4px'
+                  gap: '3px'
                 }}
               >
-                <Loader2 size={12} className="animate-spin" />
+                <Loader2 size={10} className="animate-spin" />
                 Generating ({statusCounts.generating})
               </button>
             )}
@@ -699,9 +884,9 @@ export default function SubtitleDataTable({
                   background: 'none',
                   border: 'none',
                   color: '#38bdf8',
-                  fontSize: '11px',
+                  fontSize: '10px',
                   cursor: 'pointer',
-                  padding: '2px 4px',
+                  padding: '1px 3px',
                   textDecoration: 'underline'
                 }}
               >
@@ -715,87 +900,126 @@ export default function SubtitleDataTable({
                 type="button"
                 onClick={onAutoFixOverlaps}
                 style={{
-                  padding: '3px 8px',
-                  fontSize: '11px',
+                  padding: '2px 6px',
+                  fontSize: '10px',
                   fontWeight: 600,
-                  borderRadius: '6px',
+                  borderRadius: '4px',
                   border: '1px solid #10b981',
                   backgroundColor: 'rgba(16, 185, 129, 0.15)',
                   color: '#34d399',
                   cursor: 'pointer',
                   display: 'inline-flex',
                   alignItems: 'center',
-                  gap: '4px',
+                  gap: '3px',
                   transition: 'all 0.15s ease'
-                }}
-                onMouseEnter={(e) => {
-                  e.currentTarget.style.backgroundColor = 'rgba(16, 185, 129, 0.25)';
-                }}
-                onMouseLeave={(e) => {
-                  e.currentTarget.style.backgroundColor = 'rgba(16, 185, 129, 0.15)';
                 }}
                 title="Strict Lip-Sync: Align all voices to start on time with on-screen characters"
               >
-                <Sparkles size={11} style={{ color: '#34d399' }} />
+                <Sparkles size={10} style={{ color: '#34d399' }} />
                 <span>Strict Lip-Sync ({totalOverlaps})</span>
               </button>
             )}
           </div>
 
-          {/* Right: Quick Error Actions if errors exist */}
-          {statusCounts.error > 0 && (
-            <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-              <button
-                type="button"
-                onClick={handleSelectErrors}
-                style={{
-                  padding: '4px 9px',
-                  fontSize: '11px',
-                  fontWeight: 500,
-                  backgroundColor: 'transparent',
-                  color: '#f87171',
-                  border: '1px solid rgba(239, 68, 68, 0.4)',
-                  borderRadius: '6px',
-                  cursor: 'pointer',
-                  transition: 'all 0.15s ease'
-                }}
-                onMouseEnter={(e) => {
-                  e.currentTarget.style.backgroundColor = 'rgba(239, 68, 68, 0.15)';
-                }}
-                onMouseLeave={(e) => {
-                  e.currentTarget.style.backgroundColor = 'transparent';
-                }}
-                title="Select all lines with audio errors"
-              >
-                Select Errors ({statusCounts.error})
-              </button>
+          {/* Right: Quick Set Voice Profiles & Error Actions */}
+          <div style={{ display: 'flex', alignItems: 'center', gap: '3px', flexWrap: 'wrap' }}>
+            <span
+              style={{
+                color: 'var(--text-muted)',
+                fontSize: '10px',
+                display: 'flex',
+                alignItems: 'center',
+                gap: '2px',
+                marginRight: '2px'
+              }}
+            >
+              <Users size={10} /> Set:
+            </span>
+            <button
+              type="button"
+              onClick={() => onSetAllVoices('Male')}
+              className="btn-secondary"
+              style={{ padding: '1px 5px', fontSize: '9px', color: '#818cf8', borderColor: 'rgba(129, 140, 248, 0.3)' }}
+              title="Set all voices to Piseth (Male)"
+            >
+              👨 Male
+            </button>
+            <button
+              type="button"
+              onClick={() => onSetAllVoices('Female')}
+              className="btn-secondary"
+              style={{ padding: '1px 5px', fontSize: '9px', color: '#34d399', borderColor: 'rgba(52, 211, 153, 0.3)' }}
+              title="Set all voices to Sreymom (Female)"
+            >
+              👩 Female
+            </button>
+            <button
+              type="button"
+              onClick={() => onSetAllVoices('Elder_Male')}
+              className="btn-secondary"
+              style={{ padding: '1px 5px', fontSize: '9px', color: '#fbbf24', borderColor: 'rgba(251, 191, 36, 0.3)' }}
+              title="Set all voices to Elder Male / លោកតា"
+            >
+              👴 លោកតា
+            </button>
+            <button
+              type="button"
+              onClick={() => onSetAllVoices('Child')}
+              className="btn-secondary"
+              style={{ padding: '1px 5px', fontSize: '9px', color: '#38bdf8', borderColor: 'rgba(56, 189, 248, 0.3)' }}
+              title="Set all voices to Child / កូនក្មេង"
+            >
+              🧒 កូនក្មេង
+            </button>
+            <button
+              type="button"
+              onClick={() => onSetAllVoices('Deep_Villain')}
+              className="btn-secondary"
+              style={{ padding: '1px 5px', fontSize: '9px', color: '#ef4444', borderColor: 'rgba(239, 68, 68, 0.3)' }}
+              title="Set all voices to Deep Villain / តួអង្គកាច"
+            >
+              🦹 កាច
+            </button>
 
-              <button
-                type="button"
-                onClick={handleRetryErrors}
-                disabled={isGeneratingAudio}
-                style={{
-                  padding: '4px 10px',
-                  fontSize: '11px',
-                  fontWeight: 600,
-                  backgroundColor: isGeneratingAudio ? '#991b1b' : '#dc2626',
-                  color: '#fff',
-                  border: 'none',
-                  borderRadius: '6px',
-                  cursor: isGeneratingAudio ? 'not-allowed' : 'pointer',
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: '5px',
-                  boxShadow: '0 2px 4px rgba(220, 38, 38, 0.3)',
-                  transition: 'background-color 0.15s ease'
-                }}
-                title="Immediately retry generating audio for all failed lines"
-              >
-                <RotateCcw size={12} className={isGeneratingAudio ? 'animate-spin' : ''} />
-                Retry Failed ({statusCounts.error})
-              </button>
-            </div>
-          )}
+            {statusCounts.error > 0 && (
+              <>
+                <button
+                  type="button"
+                  onClick={handleSelectErrors}
+                  style={{
+                    padding: '1px 6px',
+                    fontSize: '9px',
+                    fontWeight: 600,
+                    borderRadius: '4px',
+                    border: '1px solid rgba(239, 68, 68, 0.4)',
+                    backgroundColor: 'rgba(239, 68, 68, 0.1)',
+                    color: '#f87171',
+                    cursor: 'pointer'
+                  }}
+                  title="Select all error lines"
+                >
+                  Select Errors
+                </button>
+                <button
+                  type="button"
+                  onClick={handleRetryErrors}
+                  style={{
+                    padding: '1px 6px',
+                    fontSize: '9px',
+                    fontWeight: 600,
+                    borderRadius: '4px',
+                    border: '1px solid #ef4444',
+                    backgroundColor: '#dc2626',
+                    color: '#fff',
+                    cursor: 'pointer'
+                  }}
+                  title="Retry generating all failed audio items"
+                >
+                  Retry All
+                </button>
+              </>
+            )}
+          </div>
         </div>
       )}
 
@@ -1125,64 +1349,178 @@ export default function SubtitleDataTable({
 
                       {/* Editable Khmer Text */}
                       <td style={{ padding: '8px 16px' }} onClick={(e) => e.stopPropagation()}>
-                        <input
-                          type="text"
-                          value={displayText}
-                          onChange={(e) => {
-                            if (item.translated_text !== undefined && item.translated_text !== null) {
-                              onUpdateSubtitle(item.id, { translated_text: e.target.value });
-                            } else {
-                              onUpdateSubtitle(item.id, { text: e.target.value });
-                            }
-                          }}
-                          className="font-khmer"
-                          style={{
-                            width: '100%',
-                            backgroundColor: 'transparent',
-                            border: 'none',
-                            outline: 'none',
-                            fontSize: '13px',
-                            letterSpacing: '0.02em',
-                            color: isActive ? 'var(--text-bright)' : 'var(--text-primary)',
-                            padding: '4px 6px',
-                            borderRadius: '4px'
-                          }}
-                          onFocus={(e) => {
-                            e.target.style.backgroundColor = 'var(--bg-base)';
-                            e.target.style.boxShadow = '0 0 0 2px var(--accent-primary)';
-                          }}
-                          onBlur={(e) => {
-                            e.target.style.backgroundColor = 'transparent';
-                            e.target.style.boxShadow = 'none';
-                          }}
-                        />
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '6px', width: '100%' }}>
+                          {displayText.includes('\n') ? (
+                            <textarea
+                              rows={2}
+                              value={displayText}
+                              onChange={(e) => {
+                                if (item.translated_text !== undefined && item.translated_text !== null) {
+                                  onUpdateSubtitle(item.id, { translated_text: e.target.value });
+                                } else {
+                                  onUpdateSubtitle(item.id, { text: e.target.value });
+                                }
+                              }}
+                              className="font-khmer"
+                              style={{
+                                width: '100%',
+                                backgroundColor: 'transparent',
+                                border: '1px solid rgba(255, 255, 255, 0.12)',
+                                outline: 'none',
+                                fontSize: '12.5px',
+                                letterSpacing: '0.02em',
+                                color: isActive ? 'var(--text-bright)' : 'var(--text-primary)',
+                                padding: '3px 6px',
+                                borderRadius: '4px',
+                                resize: 'none',
+                                lineHeight: '1.35'
+                              }}
+                              onFocus={(e) => {
+                                e.target.style.backgroundColor = 'var(--bg-base)';
+                                e.target.style.boxShadow = '0 0 0 2px var(--accent-primary)';
+                              }}
+                              onBlur={(e) => {
+                                e.target.style.backgroundColor = 'transparent';
+                                e.target.style.boxShadow = 'none';
+                              }}
+                            />
+                          ) : (
+                            <input
+                              type="text"
+                              value={displayText}
+                              onChange={(e) => {
+                                if (item.translated_text !== undefined && item.translated_text !== null) {
+                                  onUpdateSubtitle(item.id, { translated_text: e.target.value });
+                                } else {
+                                  onUpdateSubtitle(item.id, { text: e.target.value });
+                                }
+                              }}
+                              className="font-khmer"
+                              style={{
+                                width: '100%',
+                                backgroundColor: 'transparent',
+                                border: 'none',
+                                outline: 'none',
+                                fontSize: '13px',
+                                letterSpacing: '0.02em',
+                                color: isActive ? 'var(--text-bright)' : 'var(--text-primary)',
+                                padding: '4px 6px',
+                                borderRadius: '4px'
+                              }}
+                              onFocus={(e) => {
+                                e.target.style.backgroundColor = 'var(--bg-base)';
+                                e.target.style.boxShadow = '0 0 0 2px var(--accent-primary)';
+                              }}
+                              onBlur={(e) => {
+                                e.target.style.backgroundColor = 'transparent';
+                                e.target.style.boxShadow = 'none';
+                              }}
+                            />
+                          )}
+
+                          {/* Quick 1-Click Smart Wrap Badge if line is long (> 36 chars) without newline */}
+                          {displayText.length > 36 && !displayText.includes('\n') && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const wrapped = smartWrapKhmerText(displayText, 36);
+                                if (item.translated_text !== undefined && item.translated_text !== null) {
+                                  onUpdateSubtitle(item.id, { translated_text: wrapped });
+                                } else {
+                                  onUpdateSubtitle(item.id, { text: wrapped });
+                                }
+                              }}
+                              style={{
+                                padding: '2px 6px',
+                                borderRadius: '4px',
+                                fontSize: '9px',
+                                fontWeight: 700,
+                                border: '1px solid rgba(245, 158, 11, 0.4)',
+                                backgroundColor: 'rgba(245, 158, 11, 0.15)',
+                                color: '#fbbf24',
+                                cursor: 'pointer',
+                                whiteSpace: 'nowrap',
+                                flexShrink: 0
+                              }}
+                              title={`ប្រយោគនេះវែង (${displayText.length} តួអក្សរ)។ ចុចដើម្បីកាត់ជា ២ ជួរស្វ័យប្រវត្តិ។`}
+                            >
+                              ✂️ Wrap
+                            </button>
+                          )}
+                        </div>
                       </td>
 
                       {/* Voice Profile Dropdown */}
                       <td style={{ padding: '8px 16px' }} onClick={(e) => e.stopPropagation()}>
                         <div style={{ display: 'flex', alignItems: 'center' }}>
-                          <select
-                            value={item.gender || 'Female'}
-                            onChange={(e) => onUpdateSubtitle(item.id, { gender: e.target.value })}
-                            style={{
-                              backgroundColor: 'var(--bg-base)',
-                              border: '1px solid var(--border-light)',
-                              borderRadius: '6px',
-                              fontSize: '12px',
-                              padding: '3px 8px',
-                              outline: 'none',
-                              fontWeight: 500,
-                              cursor: 'pointer',
-                              color: item.gender === 'Female' ? '#f472b6' : '#818cf8'
-                            }}
-                          >
-                            <option value="Male" style={{ color: '#818cf8', backgroundColor: '#0f172a' }}>
-                              Piseth (Male)
-                            </option>
-                            <option value="Female" style={{ color: '#f472b6', backgroundColor: '#0f172a' }}>
-                              Sreymom (Female)
-                            </option>
-                          </select>
+                          {(() => {
+                            const isMatchingCast = castMembers && castMembers.some((m) => m.name === item.speaker);
+                            const selectValue = isMatchingCast ? `cast:${item.speaker}` : (item.gender || 'Female');
+                            return (
+                              <select
+                                value={selectValue}
+                                onChange={(e) => {
+                                  const val = e.target.value;
+                                  if (val.startsWith('cast:')) {
+                                    const spkName = val.replace('cast:', '');
+                                    const castMatch = castMembers.find((m) => m.name === spkName);
+                                    onUpdateSubtitle(item.id, {
+                                      speaker: spkName,
+                                      gender: castMatch ? castMatch.gender : item.gender
+                                    });
+                                  } else {
+                                    onUpdateSubtitle(item.id, { gender: val, speaker: null });
+                                  }
+                                }}
+                                style={{
+                                  backgroundColor: 'var(--bg-base)',
+                                  border: '1px solid var(--border-light)',
+                                  borderRadius: '6px',
+                                  fontSize: '11px',
+                                  padding: '3px 8px',
+                                  outline: 'none',
+                                  fontWeight: 600,
+                                  cursor: 'pointer',
+                                  color: item.gender === 'Male' ? '#818cf8'
+                                       : item.gender === 'Elder_Male' ? '#fbbf24'
+                                       : item.gender === 'Elder_Female' ? '#f472b6'
+                                       : item.gender === 'Child' ? '#38bdf8'
+                                       : item.gender === 'Deep_Villain' ? '#ef4444'
+                                       : '#34d399'
+                                }}
+                              >
+                                {castMembers && castMembers.length > 0 && (
+                                  <optgroup label="🎭 Series Cast (តួអង្គថេរ)">
+                                    {castMembers.map((m) => (
+                                      <option key={m.id} value={`cast:${m.name}`} style={{ color: m.color || '#fff', backgroundColor: '#0f172a' }}>
+                                        🎭 {m.name}
+                                      </option>
+                                    ))}
+                                  </optgroup>
+                                )}
+                                <optgroup label="Standard Voice Profiles">
+                                  <option value="Male" style={{ color: '#818cf8', backgroundColor: '#0f172a' }}>
+                                    👨 Piseth (Male)
+                                  </option>
+                                  <option value="Female" style={{ color: '#34d399', backgroundColor: '#0f172a' }}>
+                                    👩 Sreymom (Female)
+                                  </option>
+                                  <option value="Elder_Male" style={{ color: '#fbbf24', backgroundColor: '#0f172a' }}>
+                                    👴 លោកតា (Elder Male)
+                                  </option>
+                                  <option value="Elder_Female" style={{ color: '#f472b6', backgroundColor: '#0f172a' }}>
+                                    👵 លោកយាយ (Grandma)
+                                  </option>
+                                  <option value="Child" style={{ color: '#38bdf8', backgroundColor: '#0f172a' }}>
+                                    🧒 កូនក្មេង (Child / Cute)
+                                  </option>
+                                  <option value="Deep_Villain" style={{ color: '#ef4444', backgroundColor: '#0f172a' }}>
+                                    🦹 តួអង្គកាច (Deep Villain)
+                                  </option>
+                                </optgroup>
+                              </select>
+                            );
+                          })()}
                         </div>
                       </td>
 
@@ -1233,6 +1571,27 @@ export default function SubtitleDataTable({
                             >
                               {item.audio_engine === 'mms-offline' ? '⚡ Local' : '🌐 Cloud'}
                             </span>
+                            {item.is_duration_exceeded && (
+                              <span
+                                style={{
+                                  fontSize: '9px',
+                                  padding: '1px 5px',
+                                  borderRadius: '3px',
+                                  fontWeight: 600,
+                                  backgroundColor: 'rgba(239, 68, 68, 0.2)',
+                                  color: '#f87171',
+                                  border: '1px solid rgba(239, 68, 68, 0.35)',
+                                  cursor: onAutoSpeedFit ? 'pointer' : 'default'
+                                }}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  if (onAutoSpeedFit) onAutoSpeedFit('single', item.id);
+                                }}
+                                title="Speech duration exceeds subtitle slot. Click to Auto Speed-Fit."
+                              >
+                                ⚡ Exceeded
+                              </span>
+                            )}
                             {overlapMap[item.id] && (
                               <span
                                 style={{

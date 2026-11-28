@@ -32,20 +32,27 @@ import {
   ChevronRight,
   Check,
   EyeOff,
-  Camera
+  Camera,
+  Move,
+  Shield,
+  Eye,
+  Tag,
+  FlipHorizontal,
+  Smartphone
 } from 'lucide-react';
 
 import SubtitleDataTable from './components/SubtitleDataTable';
 import TimelineEditor from './components/TimelineEditor';
 import AIModal from './components/AIModal';
 import ExportModal from './components/ExportModal';
+import CastManagerModal, { DEFAULT_SERIES_CAST } from './components/CastManagerModal';
 import { downloadFile, openFileLocation } from './utils/file_downloader';
 import SettingsModal from './components/SettingsModal';
 import ShortcutsModal from './components/ShortcutsModal';
 import VideoQueueSidebar from './components/VideoQueueSidebar';
 import { formatTime } from './utils/time_formatter';
 import { getStoredTheme, getStoredAccent, applyTheme } from './utils/theme';
-import { autoFixAudioOverlaps } from './utils/audio_aligner';
+import { autoFixAudioOverlaps, resetAudioAlignment } from './utils/audio_aligner';
 
 const extractErrorMessage = (errorData, defaultMsg = 'Operation failed') => {
   if (!errorData) return defaultMsg;
@@ -110,7 +117,6 @@ export default function App() {
   const [volumeLevel, setVolumeLevel] = useState(100); // 0 - 150% (VLC volume boost)
   const [speedOsd, setSpeedOsd] = useState(null); // On-screen display text (e.g. '1.25x' or '150%')
   const [isFullscreen, setIsFullscreen] = useState(false);
-  const [isLaunchingVlc, setIsLaunchingVlc] = useState(false);
   const [showVolumeSlider, setShowVolumeSlider] = useState(false);
   const speedOsdTimer = useRef(null);
 
@@ -315,40 +321,6 @@ export default function App() {
     }
   };
 
-  const handleOpenInVlc = async () => {
-    const filename = videoServerFilename || videoFilename;
-    if (!filename) {
-      setRenderToast({ type: 'error', message: 'No video loaded to open in VLC.' });
-      setTimeout(() => setRenderToast(null), 3500);
-      return;
-    }
-
-    setIsLaunchingVlc(true);
-    try {
-      const res = await fetch('/api/player/open-vlc', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          video_filename: filename,
-          subtitles: subtitles
-        })
-      });
-      const data = await res.json();
-      if (res.ok && data.status === 'success') {
-        setRenderToast({ type: 'success', message: '🚀 Opened in VLC Media Player (with subtitles)!' });
-      } else if (data.status === 'not_installed') {
-        setRenderToast({ type: 'error', message: data.message || 'VLC not installed on PC.' });
-      } else {
-        setRenderToast({ type: 'error', message: data.detail || 'Could not open VLC.' });
-      }
-    } catch (err) {
-      setRenderToast({ type: 'error', message: `VLC Error: ${err.message}` });
-    } finally {
-      setIsLaunchingVlc(false);
-      setTimeout(() => setRenderToast(null), 4000);
-    }
-  };
-
   // Audio preview playback
   const currentAudioRef = useRef(null);
   const [playingAudioId, setPlayingAudioId] = useState(null);
@@ -358,9 +330,40 @@ export default function App() {
   const [isTranscribing, setIsTranscribing] = useState(false);
   const [isGeneratingAudio, setIsGeneratingAudio] = useState(false);
   const [isTranslating, setIsTranslating] = useState(false);
+  const [isDubFitting, setIsDubFitting] = useState(false);
+  const [isSpeedFitting, setIsSpeedFitting] = useState(false);
+  const [isCastModalOpen, setIsCastModalOpen] = useState(false);
+  const [castMembers, setCastMembers] = useState(() => {
+    try {
+      const saved = localStorage.getItem('mk_series_cast');
+      return saved ? JSON.parse(saved) : [];
+    } catch (e) {
+      return [];
+    }
+  });
   const [isRemovingVocals, setIsRemovingVocals] = useState(false);
-  const [cleanBgmUrl, setCleanBgmUrl] = useState(null);
-  const [cleanBgmFilename, setCleanBgmFilename] = useState(null);
+  const [cleanBgmUrl, setCleanBgmUrl] = useState(() => {
+    try {
+      return localStorage.getItem('mk_clean_bgm_url') || null;
+    } catch (e) {
+      return null;
+    }
+  });
+  const [cleanBgmFilename, setCleanBgmFilename] = useState(() => {
+    try {
+      return localStorage.getItem('mk_clean_bgm_filename') || null;
+    } catch (e) {
+      return null;
+    }
+  });
+  const [cleanBgmTitle, setCleanBgmTitle] = useState(() => {
+    try {
+      return localStorage.getItem('mk_clean_bgm_title') || null;
+    } catch (e) {
+      return null;
+    }
+  });
+  const [isUploadingBgm, setIsUploadingBgm] = useState(false);
   const [cleanBgmEnabled, setCleanBgmEnabled] = useState(true);
   const [cleanBgmVolume, setCleanBgmVolume] = useState(0.4);
   const [isProcessing, setIsProcessing] = useState(false);
@@ -414,16 +417,44 @@ export default function App() {
       delogoYPct: 86,
       delogoWPct: 100,
       delogoShape: 'rectangle',
+      addLogoWatermark: false,
+      watermarkCustomPath: null,
+      watermarkCustomUrl: null,
+      watermarkPosition: 'top_right',
+      watermarkSize: 90,
+      watermarkOpacity: 85,
+      watermarkMargin: 20,
+      enableTextWatermark: false,
+      textWatermarkContent: '',
+      textWatermarkPosition: 'top_right',
+      textWatermarkSize: 22,
+      textWatermarkOpacity: 80,
+      textWatermarkAutoMove: false,
+      watermarkMoveInterval: 10,
       enableAntiCopyright: false,
       antiCopyrightFlip: true,
       antiCopyrightZoom: 1.03,
       antiCopyrightColor: true,
       antiCopyrightSpeed: 1.03,
-      addLogoWatermark: false,
-      watermarkPosition: 'top_right',
-      watermarkSize: 90,
-      watermarkOpacity: 85,
-      watermarkMargin: 20
+      flipVertical: false,
+      rotateAngle: 0,
+      smartDucking: true,
+      duckingVol: 25,
+      muteOriginalAudio: true,
+      bgmCrossfade: true,
+      bgmFadeIn: 2.0,
+      bgmFadeOut: 3.0,
+      originalAudioVolume: 100,
+      dubbingAudioVolume: 100,
+      bgmVolume: 100,
+      enableEpisodeBadge: false,
+      episodeBadgeText: 'EP',
+      episodeBadgeStart: 1,
+      episodeBadgePosition: 'top_left',
+      episodeBadgeStyle: 'modern_pill',
+      videoAspect: '16:9',
+      useAmfGpu: true,
+      studioToolTab: 'blur'
     };
     try {
       const saved = localStorage.getItem('mk_sub_settings');
@@ -432,15 +463,176 @@ export default function App() {
     return DEFAULT_SUB_SETTINGS;
   });
 
+  // Central Studio Tools Active Tab ('blur' | 'watermark' | 'mirror' | 'audio' | 'style' | 'tools')
+  const [studioToolTab, setStudioToolTab] = useState(() => {
+    try {
+      const saved = localStorage.getItem('mk_sub_settings');
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (parsed.studioToolTab) return parsed.studioToolTab;
+      }
+    } catch (e) { }
+    return 'blur';
+  });
+
+  // Load persistent studio tool settings from server disk on startup
+  useEffect(() => {
+    fetch('/api/settings/studio')
+      .then((res) => {
+        if (!res.ok) return null;
+        return res.json();
+      })
+      .then((data) => {
+        if (data && typeof data === 'object' && Object.keys(data).length > 0) {
+          setSubSettings((prev) => {
+            const merged = { ...prev, ...data };
+            try {
+              localStorage.setItem('mk_sub_settings', JSON.stringify(merged));
+            } catch (e) { }
+            return merged;
+          });
+          if (data.studioToolTab) {
+            setStudioToolTab(data.studioToolTab);
+          }
+        }
+      })
+      .catch((err) => console.warn('Could not load studio settings from server:', err));
+  }, []);
+
   const handleUpdateSubSettings = (newSettings) => {
     setSubSettings((prev) => {
       const updated = { ...prev, ...newSettings };
       try {
         localStorage.setItem('mk_sub_settings', JSON.stringify(updated));
       } catch (e) { }
+      // Persist to backend settings.json so settings survive restarts and PC reboots
+      fetch('/api/settings/studio', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(updated)
+      }).catch((e) => console.warn('Failed saving studio settings to backend:', e));
       return updated;
     });
   };
+
+  const handleSelectStudioToolTab = (tabId) => {
+    setStudioToolTab(tabId);
+    handleUpdateSubSettings({ studioToolTab: tabId });
+  };
+
+  // Interactive Delogo / Shape Blur drag & resize state
+  const [isDraggingBlur, setIsDraggingBlur] = useState(false);
+  const [isResizingBlur, setIsResizingBlur] = useState(false);
+  const blurDragStartRef = useRef(null);
+  const logoFileInputRef = useRef(null);
+
+  const handleLogoUpload = async (file) => {
+    if (!file) return;
+    try {
+      const formData = new FormData();
+      formData.append('file', file);
+      const res = await fetch('/api/upload/logo', { method: 'POST', body: formData });
+      if (res.ok) {
+        const data = await res.json();
+        handleUpdateSubSettings({
+          addLogoWatermark: true,
+          watermarkCustomPath: data.filename,
+          watermarkCustomUrl: data.url
+        });
+      }
+    } catch (err) {
+      console.warn('Could not upload logo:', err);
+    }
+  };
+
+  const handleBlurMouseDown = (e) => {
+    e.stopPropagation();
+    e.preventDefault();
+    setIsDraggingBlur(true);
+    const x = parseFloat(subSettings.delogoXPct) || 0;
+    const y = parseFloat(subSettings.delogoYPct) || 86;
+    const w = parseFloat(subSettings.delogoWPct) || 100;
+    const h = parseFloat(subSettings.delogoHeightPct) || 14;
+    blurDragStartRef.current = {
+      mouseX: e.clientX,
+      mouseY: e.clientY,
+      startX: x,
+      startY: y,
+      startW: w,
+      startH: h
+    };
+  };
+
+  const handleResizeMouseDown = (e) => {
+    e.stopPropagation();
+    e.preventDefault();
+    setIsResizingBlur(true);
+    const x = parseFloat(subSettings.delogoXPct) || 0;
+    const y = parseFloat(subSettings.delogoYPct) || 86;
+    const w = parseFloat(subSettings.delogoWPct) || 100;
+    const h = parseFloat(subSettings.delogoHeightPct) || 14;
+    blurDragStartRef.current = {
+      mouseX: e.clientX,
+      mouseY: e.clientY,
+      startX: x,
+      startY: y,
+      startW: w,
+      startH: h
+    };
+  };
+
+  useEffect(() => {
+    const handleMouseMove = (e) => {
+      if (!isDraggingBlur && !isResizingBlur) return;
+      const container = videoContainerRef.current;
+      if (!container) return;
+      const rect = container.getBoundingClientRect();
+      if (rect.width <= 0 || rect.height <= 0) return;
+
+      const deltaXPercent = ((e.clientX - blurDragStartRef.current.mouseX) / rect.width) * 100;
+      const deltaYPercent = ((e.clientY - blurDragStartRef.current.mouseY) / rect.height) * 100;
+
+      if (isDraggingBlur) {
+        const curW = blurDragStartRef.current.startW;
+        const curH = blurDragStartRef.current.startH;
+        const newX = Math.max(0, Math.min(100 - curW, Math.round(blurDragStartRef.current.startX + deltaXPercent)));
+        const newY = Math.max(0, Math.min(100 - curH, Math.round(blurDragStartRef.current.startY + deltaYPercent)));
+        handleUpdateSubSettings({
+          delogoArea: 'custom',
+          delogoXPct: newX,
+          delogoYPct: newY,
+          delogoWPct: curW,
+          delogoHeightPct: curH
+        });
+      } else if (isResizingBlur) {
+        const curX = blurDragStartRef.current.startX;
+        const curY = blurDragStartRef.current.startY;
+        const newW = Math.max(5, Math.min(100 - curX, Math.round(blurDragStartRef.current.startW + deltaXPercent)));
+        const newH = Math.max(3, Math.min(100 - curY, Math.round(blurDragStartRef.current.startH + deltaYPercent)));
+        handleUpdateSubSettings({
+          delogoArea: 'custom',
+          delogoXPct: curX,
+          delogoYPct: curY,
+          delogoWPct: newW,
+          delogoHeightPct: newH
+        });
+      }
+    };
+
+    const handleMouseUp = () => {
+      setIsDraggingBlur(false);
+      setIsResizingBlur(false);
+    };
+
+    if (isDraggingBlur || isResizingBlur) {
+      window.addEventListener('mousemove', handleMouseMove);
+      window.addEventListener('mouseup', handleMouseUp);
+    }
+    return () => {
+      window.removeEventListener('mousemove', handleMouseMove);
+      window.removeEventListener('mouseup', handleMouseUp);
+    };
+  }, [isDraggingBlur, isResizingBlur, subSettings]);
 
   // Theme & Accent State with LocalStorage Persistence
   const [currentTheme, setCurrentTheme] = useState(() => getStoredTheme());
@@ -476,39 +668,51 @@ export default function App() {
     }
   }, [currentTime]);
 
-  // Synchronized Dubbing Audio & BGM Playback during Video Playback
+  // Synchronized Dubbing Audio & BGM Playback with Live Dynamic Audio Ducking
   useEffect(() => {
     if (!isPlaying) {
       Object.values(audioSyncCache.current).forEach((a) => a && a.pause());
-      if (bgmAudioRef.current) bgmAudioRef.current.pause();
+      if (bgmAudioRef.current) {
+        bgmAudioRef.current.pause();
+        bgmAudioRef.current.volume = cleanBgmVolume;
+      }
       return;
     }
 
-    // Play BGM if loaded
-    if (bgmAudioRef.current) {
+    // Play Dubbed Voice clips cleanly without abruptly cutting off long speech lines
+    const activeAudios = subtitles.filter((item) => {
+      if (!item.audio_url || item.audio_status !== 'ready') return false;
+      const start = item.audio_start !== undefined && item.audio_start !== null ? Number(item.audio_start) : Number(item.start_time);
+      const dur = Number(item.audio_duration) || 2.0;
+      const end = item.audio_end !== undefined && item.audio_end !== null ? Number(item.audio_end) : (start + dur);
+      return currentTime >= start && currentTime <= end;
+    });
+
+    const activeIdSet = new Set(activeAudios.map((a) => a.id));
+    const isVoiceSpeaking = activeAudios.length > 0;
+
+    // Play BGM if loaded with Auto Audio Ducking (ducks by -13dB when character voices speak)
+    if (bgmAudioRef.current && cleanBgmEnabled) {
       if (bgmAudioRef.current.paused) {
         bgmAudioRef.current.currentTime = currentTime % (bgmAudioRef.current.duration || 1);
         bgmAudioRef.current.play().catch(() => { });
       }
+      const targetBgmVol = isVoiceSpeaking ? Math.max(0.04, cleanBgmVolume * 0.22) : cleanBgmVolume;
+      if (Math.abs(bgmAudioRef.current.volume - targetBgmVol) > 0.01) {
+        bgmAudioRef.current.volume = targetBgmVol;
+      }
+    } else if (bgmAudioRef.current && !cleanBgmEnabled) {
+      if (!bgmAudioRef.current.paused) {
+        bgmAudioRef.current.pause();
+      }
     }
 
-    // Play Dubbed Voice clips (with anti-collision priority to prevent overlapping speech)
-    const activeAudios = subtitles.filter((item) => {
-      if (!item.audio_url || item.audio_status !== 'ready') return false;
-      const start = item.audio_start !== undefined && item.audio_start !== null ? item.audio_start : item.start_time;
-      const end = item.audio_end || (start + (item.audio_duration || 2.0));
-      return currentTime >= start && currentTime <= end;
-    });
-
-    let currentActiveItem = null;
-    if (activeAudios.length === 1) {
-      currentActiveItem = activeAudios[0];
-    } else if (activeAudios.length > 1) {
-      currentActiveItem = activeAudios.reduce((latest, it) => {
-        const latestStart = latest.audio_start !== undefined && latest.audio_start !== null ? latest.audio_start : latest.start_time;
-        const itStart = it.audio_start !== undefined && it.audio_start !== null ? it.audio_start : it.start_time;
-        return itStart > latestStart ? it : latest;
-      });
+    // Live ducking on original video audio if dubbing is playing and original audio is not muted
+    if (videoRef.current && !isVideoMuted && !isAudioMutedToggle) {
+      const targetVideoVol = isVoiceSpeaking ? 0.18 : 1.0;
+      if (Math.abs(videoRef.current.volume - targetVideoVol) > 0.02) {
+        videoRef.current.volume = targetVideoVol;
+      }
     }
 
     subtitles.forEach((item) => {
@@ -519,14 +723,16 @@ export default function App() {
         audioSyncCache.current[item.id] = audioObj;
       }
 
-      if (currentActiveItem && item.id === currentActiveItem.id) {
-        const start = item.audio_start !== undefined && item.audio_start !== null ? item.audio_start : item.start_time;
+      if (activeIdSet.has(item.id)) {
+        const start = item.audio_start !== undefined && item.audio_start !== null ? Number(item.audio_start) : Number(item.start_time);
+        const offset = Math.max(0, currentTime - start);
         if (audioObj.paused) {
-          const offset = Math.max(0, currentTime - start);
-          if (Math.abs(audioObj.currentTime - offset) > 0.25) {
+          if (Math.abs(audioObj.currentTime - offset) > 0.18) {
             audioObj.currentTime = offset;
           }
           audioObj.play().catch(() => { });
+        } else if (Math.abs(audioObj.currentTime - offset) > 0.35) {
+          audioObj.currentTime = offset;
         }
       } else {
         if (!audioObj.paused) {
@@ -534,7 +740,7 @@ export default function App() {
         }
       }
     });
-  }, [currentTime, isPlaying, subtitles]);
+  }, [currentTime, isPlaying, subtitles, cleanBgmVolume, isVideoMuted, isAudioMutedToggle]);
 
   const togglePlay = () => {
     if (!videoRef.current) return;
@@ -610,14 +816,16 @@ export default function App() {
 
     setVideoQueue((prev) => [...prev, ...newItems]);
 
-    for (let i = 0; i < newItems.length; i++) {
-      const item = newItems[i];
+    // High-speed parallel worker queue (up to 3 concurrent uploads with instant local-path bypass)
+    const uploadSingleItem = async (item, index) => {
       try {
-        setStatusMessage(`Uploading (${i + 1}/${newItems.length}): ${item.name}...`);
+        setStatusMessage(`Processing (${index + 1}/${newItems.length}): ${item.name}...`);
         const formData = new FormData();
-        formData.append('file', item.file);
+        // Desktop optimization: if local file path exists on disk, bypass slow HTTP byte transfer
         if (item.filePath) {
           formData.append('local_path', item.filePath);
+        } else {
+          formData.append('file', item.file);
         }
 
         const res = await fetch('/api/upload/video', {
@@ -674,7 +882,24 @@ export default function App() {
           )
         );
       }
+    };
+
+    const CONCURRENCY = 3;
+    const queueList = [...newItems];
+    let currentIndex = 0;
+
+    const worker = async () => {
+      while (currentIndex < queueList.length) {
+        const idx = currentIndex++;
+        await uploadSingleItem(queueList[idx], idx);
+      }
+    };
+
+    const workers = [];
+    for (let w = 0; w < Math.min(CONCURRENCY, queueList.length); w++) {
+      workers.push(worker());
     }
+    await Promise.all(workers);
 
     await fetchStorageUsage();
     setIsProcessing(false);
@@ -685,51 +910,48 @@ export default function App() {
     if (file) handleUploadVideos([file]);
   };
 
-  // Switch Active Video from Queue
+  // Switch Active Video from Queue (Safely preserving each video's own subtitles and audio)
   const handleSelectVideo = (targetId) => {
-    if (targetId === activeVideoId) return;
+    if (!targetId || targetId === activeVideoId) return;
 
-    // 1. Save current active video state back into videoQueue
-    if (activeVideoId) {
-      setVideoQueue((prev) =>
-        prev.map((v) =>
-          v.id === activeVideoId
-            ? { ...v, subtitles, bgmUrl, bgmFilename }
-            : v
-        )
-      );
-    }
-
-    // 2. Pause currently playing audio / video
+    // Pause currently playing audio / video
     stopVideo();
     audioSyncCache.current = {};
 
-    // 3. Find and switch to target video
-    const target = videoQueue.find((v) => v.id === targetId);
-    if (!target) return;
+    setVideoQueue((prevQueue) => {
+      // 1. Find target video in latest up-to-date queue
+      const target = prevQueue.find((v) => v.id === targetId);
+      if (!target) return prevQueue;
 
-    setActiveVideoId(targetId);
-    setVideoUrl(target.url);
-    setVideoFilename(target.name);
-    setVideoServerFilename(target.serverFilename);
-    setVideoDuration(target.duration || 0);
-    setSubtitles(target.subtitles || []);
-    setSelectedIds((target.subtitles || []).map((s) => s.id));
-    setBgmUrl(target.bgmUrl || null);
-    setBgmFilename(target.bgmFilename || null);
-    setCurrentTime(0);
+      // 2. Save current workspace subtitles and BGM into the video we are leaving
+      const updatedQueue = prevQueue.map((v) => {
+        if (v.id === activeVideoId) {
+          return {
+            ...v,
+            subtitles: subtitles || [],
+            bgmUrl: bgmUrl || null,
+            bgmFilename: bgmFilename || null
+          };
+        }
+        return v;
+      });
+
+      // 3. Switch active workspace to target video with its OWN independent subtitles
+      const targetSubs = target.subtitles || [];
+      setActiveVideoId(targetId);
+      setVideoUrl(target.url);
+      setVideoFilename(target.name);
+      setVideoServerFilename(target.serverFilename);
+      setVideoDuration(target.duration || 0);
+      setSubtitles(targetSubs);
+      setSelectedIds(targetSubs.map((s) => s.id));
+      setBgmUrl(target.bgmUrl || null);
+      setBgmFilename(target.bgmFilename || null);
+      setCurrentTime(0);
+
+      return updatedQueue;
+    });
   };
-
-  // Sync subtitle changes to active item in videoQueue
-  useEffect(() => {
-    if (activeVideoId) {
-      setVideoQueue((prev) =>
-        prev.map((v) =>
-          v.id === activeVideoId ? { ...v, subtitles } : v
-        )
-      );
-    }
-  }, [subtitles, activeVideoId]);
 
   // Remove single video from queue
   const handleRemoveVideo = (idToRemove) => {
@@ -780,8 +1002,37 @@ export default function App() {
       setVideoDuration(0);
       setBgmUrl(null);
       setBgmFilename(null);
+      setCleanBgmUrl(null);
+      setCleanBgmFilename(null);
+      setCleanBgmTitle(null);
+      if (bgmAudioRef.current) {
+        bgmAudioRef.current.pause();
+        bgmAudioRef.current.src = '';
+      }
+      try {
+        localStorage.removeItem('mk_clean_bgm_url');
+        localStorage.removeItem('mk_clean_bgm_filename');
+        localStorage.removeItem('mk_clean_bgm_title');
+      } catch (e) { }
       setCurrentTime(0);
       audioSyncCache.current = {};
+    }
+  };
+
+  // Safe fetch with AbortController timeout to prevent permanent UI freeze
+  const fetchWithTimeout = async (url, options = {}, timeoutMs = 90000) => {
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      const response = await fetch(url, { ...options, signal: controller.signal });
+      clearTimeout(timeoutId);
+      return response;
+    } catch (err) {
+      clearTimeout(timeoutId);
+      if (err.name === 'AbortError') {
+        throw new Error(`Request timed out after ${timeoutMs / 1000}s`);
+      }
+      throw err;
     }
   };
 
@@ -800,10 +1051,16 @@ export default function App() {
       return;
     }
 
+    batchCancelRef.current = false;
     setIsBatchProcessing(true);
     setStatusMessage(`Starting Batch Auto-Pilot for ${itemsToProcess.length} videos...`);
 
     for (let i = 0; i < itemsToProcess.length; i++) {
+      if (batchCancelRef.current) {
+        setStatusMessage('Batch processing stopped by user.');
+        break;
+      }
+
       const currentItem = itemsToProcess[i];
       const vidName = currentItem.name || currentItem.serverFilename;
 
@@ -819,6 +1076,7 @@ export default function App() {
       try {
         // Step A: Whisper Speech-to-Text with auto Khmer translation (only if not yet transcribed)
         if (!hasSubtitles) {
+          if (batchCancelRef.current) break;
           setStatusMessage(`[Batch ${i + 1}/${itemsToProcess.length}] Transcribing ${vidName}...`);
           setVideoQueue((prev) =>
             prev.map((v) =>
@@ -827,7 +1085,7 @@ export default function App() {
           );
 
           const videoTarget = currentItem.filePath || currentItem.serverFilename || currentItem.name;
-          const sttRes = await fetch('/api/transcribe', {
+          const sttRes = await fetchWithTimeout('/api/transcribe', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
@@ -836,7 +1094,7 @@ export default function App() {
               language: null,
               auto_translate_to_khmer: true
             })
-          });
+          }, 120000); // 120s timeout for Whisper STT
 
           if (!sttRes.ok) {
             throw new Error(`Whisper STT returned error ${sttRes.status}`);
@@ -862,6 +1120,7 @@ export default function App() {
         }
 
         // Step B: Generate Edge-TTS Dubbing with pitch-matched voices & time-stretch
+        if (batchCancelRef.current) break;
         setStatusMessage(`[Batch ${i + 1}/${itemsToProcess.length}] Generating Dubbed Audio for ${vidName}...`);
         setVideoQueue((prev) =>
           prev.map((v) =>
@@ -869,7 +1128,7 @@ export default function App() {
           )
         );
 
-        const ttsRes = await fetch('/api/tts/generate-batch', {
+        const ttsRes = await fetchWithTimeout('/api/tts/generate-batch', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
@@ -879,12 +1138,13 @@ export default function App() {
             voice_female: 'km-KH-SreymomNeural',
             auto_fit: true
           })
-        });
+        }, 90000); // 90s timeout for TTS batch
 
         if (ttsRes.ok) {
           const ttsData = await ttsRes.json();
           if (ttsData.items && ttsData.items.length > 0) {
-            items = autoFixAudioOverlaps(ttsData.items);
+            // Strict Lip-Sync by default: keep audio aligned with character speaking timing
+            items = ttsData.items;
           }
         }
 
@@ -911,6 +1171,12 @@ export default function App() {
           return currActive;
         });
 
+        // Step D: Intelligent cooldown pause (1.8s) between episodes to prevent Microsoft Edge-TTS rate limiting
+        if (i < itemsToProcess.length - 1 && !batchCancelRef.current) {
+          setStatusMessage(`[Batch ${i + 1}/${itemsToProcess.length}] Pausing (1.8s) to prevent API rate limiting...`);
+          await new Promise((resolve) => setTimeout(resolve, 1800));
+        }
+
       } catch (err) {
         console.error(`Batch processing failed on ${vidName}:`, err);
         setVideoQueue((prev) =>
@@ -920,12 +1186,14 @@ export default function App() {
               : v
           )
         );
+        // Continue to next video instead of aborting the whole queue
+        await new Promise((resolve) => setTimeout(resolve, 1000));
       }
     }
 
     setIsBatchProcessing(false);
-    setStatusMessage('Batch Auto-Pilot completed!');
-    setTimeout(() => setStatusMessage(''), 3000);
+    setStatusMessage(batchCancelRef.current ? 'Batch processing stopped.' : 'Batch Auto-Pilot completed!');
+    setTimeout(() => setStatusMessage(''), 3500);
   };
 
   const handleCancelBatch = () => {
@@ -1346,8 +1614,6 @@ export default function App() {
         if (completedParts.length > 0) {
           setBurnResult(completedParts[0]);
           setLastRenderedVideo(completedParts[0]);
-          setExportType('burn');
-          setExportModalOpen(true);
           setStatusMessage(`🎉 Created ${completedParts.length} chunk parts from ${renderedOutputFilenames.length} episodes!`);
           setRenderToast({
             type: 'success',
@@ -1423,8 +1689,6 @@ export default function App() {
 
           setBurnResult(concatData);
           setLastRenderedVideo(concatData);
-          setExportType('burn');
-          setExportModalOpen(true);
           setStatusMessage(`🎉 Combined ${renderedOutputFilenames.length} episodes into 1 video: ${masterFilename}!`);
           setRenderToast({
             type: 'success',
@@ -1509,7 +1773,14 @@ export default function App() {
       setCleanBgmFilename(data.instrumental_filename);
       setBgmUrl(data.instrumental_url);
       setBgmFilename(data.instrumental_filename);
+      setCleanBgmTitle('Clean Movie Soundtrack (UVR AI)');
       setCleanBgmEnabled(true);
+
+      try {
+        localStorage.setItem('mk_clean_bgm_url', data.instrumental_url);
+        localStorage.setItem('mk_clean_bgm_filename', data.instrumental_filename);
+        localStorage.setItem('mk_clean_bgm_title', 'Clean Movie Soundtrack (UVR AI)');
+      } catch (e) { }
 
       if (!bgmAudioRef.current) {
         bgmAudioRef.current = new Audio(data.instrumental_url);
@@ -1549,6 +1820,79 @@ export default function App() {
     }
   };
 
+  // Upload Custom Background Music (MP3, WAV, M4A) directly into Track B1
+  const handleUploadCustomBgm = async (file) => {
+    if (!file) return;
+    setIsUploadingBgm(true);
+    setStatusMessage(`Uploading BGM: ${file.name}...`);
+    try {
+      const formData = new FormData();
+      formData.append('file', file);
+      const res = await fetch('/api/upload/bgm', {
+        method: 'POST',
+        body: formData
+      });
+      if (!res.ok) {
+        const errData = await res.json().catch(() => ({}));
+        throw new Error(extractErrorMessage(errData, `Server returned ${res.status}`));
+      }
+      const data = await res.json();
+      const displayName = file.name || data.name || data.filename || 'Custom BGM';
+
+      setCleanBgmUrl(data.url);
+      setCleanBgmFilename(data.filename);
+      setBgmUrl(data.url);
+      setBgmFilename(data.filename);
+      setCleanBgmTitle(displayName);
+      setCleanBgmEnabled(true);
+
+      try {
+        localStorage.setItem('mk_clean_bgm_url', data.url);
+        localStorage.setItem('mk_clean_bgm_filename', data.filename);
+        localStorage.setItem('mk_clean_bgm_title', displayName);
+      } catch (e) { }
+
+      if (!bgmAudioRef.current) {
+        bgmAudioRef.current = new Audio(data.url);
+        bgmAudioRef.current.loop = true;
+      } else {
+        bgmAudioRef.current.src = data.url;
+      }
+      bgmAudioRef.current.volume = cleanBgmVolume;
+      bgmAudioRef.current.muted = false;
+
+      setStatusMessage(`✅ Custom BGM "${displayName}" loaded into Track B1!`);
+      setTimeout(() => setStatusMessage(''), 3000);
+      await fetchStorageUsage();
+    } catch (err) {
+      console.error('BGM upload error:', err);
+      alert(`BGM upload failed: ${err.message}`);
+    } finally {
+      setIsUploadingBgm(false);
+      setStatusMessage('');
+    }
+  };
+
+  // Remove BGM track
+  const handleRemoveBgm = () => {
+    if (bgmAudioRef.current) {
+      bgmAudioRef.current.pause();
+      bgmAudioRef.current.src = '';
+    }
+    setCleanBgmUrl(null);
+    setCleanBgmFilename(null);
+    setCleanBgmTitle(null);
+    setBgmUrl(null);
+    setBgmFilename(null);
+    try {
+      localStorage.removeItem('mk_clean_bgm_url');
+      localStorage.removeItem('mk_clean_bgm_filename');
+      localStorage.removeItem('mk_clean_bgm_title');
+    } catch (e) { }
+    setStatusMessage('BGM track cleared');
+    setTimeout(() => setStatusMessage(''), 2000);
+  };
+
   // Subtitle File Upload Handler (SRT, VTT, ASS)
   const handleSubtitleUpload = async (file) => {
     setIsProcessing(true);
@@ -1581,14 +1925,14 @@ export default function App() {
   };
 
   const handleUpdateSubtitle = (id, fields) => {
-    setSubtitles((prev) =>
-      prev.map((item) => {
+    setSubtitles((prev) => {
+      const updated = prev.map((item) => {
         if (item.id !== id) return item;
-        const updated = { ...item, ...fields };
+        const up = { ...item, ...fields };
         // If gender changed, invalidate old opposite-gender audio
         if (fields.gender && fields.gender !== item.gender) {
-          updated.audio_url = null;
-          updated.audio_status = 'idle';
+          up.audio_url = null;
+          up.audio_status = 'idle';
           if (audioSyncCache.current[id]) {
             try { audioSyncCache.current[id].pause(); } catch (_) {}
             delete audioSyncCache.current[id];
@@ -1599,21 +1943,34 @@ export default function App() {
             setPlayingAudioId(null);
           }
         }
-        return updated;
-      })
-    );
+        return up;
+      });
+
+      if (activeVideoId) {
+        setVideoQueue((qPrev) =>
+          qPrev.map((v) => (v.id === activeVideoId ? { ...v, subtitles: updated } : v))
+        );
+      }
+      return updated;
+    });
   };
 
   const handleSetAllVoices = (gender) => {
     // Invalidate stale audio when gender changes so new matching voice is generated
-    setSubtitles((prev) =>
-      prev.map((s) => ({
+    setSubtitles((prev) => {
+      const updated = prev.map((s) => ({
         ...s,
         gender,
         audio_url: null,
         audio_status: 'idle'
-      }))
-    );
+      }));
+      if (activeVideoId) {
+        setVideoQueue((qPrev) =>
+          qPrev.map((v) => (v.id === activeVideoId ? { ...v, subtitles: updated } : v))
+        );
+      }
+      return updated;
+    });
     // Clear audio preview cache
     audioSyncCache.current = {};
     if (currentAudioRef.current) {
@@ -1877,13 +2234,13 @@ export default function App() {
           }
         });
         const merged = subtitles.map((s) => (lookup[s.id] ? { ...s, ...lookup[s.id] } : s));
-        const updated = autoFixAudioOverlaps(merged);
-        setSubtitles(updated);
+        // Default to Strict Lip-Sync: audio starts exactly on time with character speech in video
+        setSubtitles(merged);
 
         // Synchronize with active video in queue
         if (activeVideoId) {
           setVideoQueue((prev) =>
-            prev.map((v) => (v.id === activeVideoId ? { ...v, subtitles: updated } : v))
+            prev.map((v) => (v.id === activeVideoId ? { ...v, subtitles: merged } : v))
           );
         }
 
@@ -1908,7 +2265,7 @@ export default function App() {
     }
   };
 
-  // Strict Lip-Sync: Pin all audio clips to their original subtitle timestamps so audio matches video on screen
+  // Ripple Chaining: Pin and align all audio clips sequentially so no sentence is cut off mid-speech
   const handleAutoFixAudioOverlaps = () => {
     if (!subtitles || subtitles.length === 0) return;
     const aligned = autoFixAudioOverlaps(subtitles);
@@ -1919,8 +2276,25 @@ export default function App() {
       );
     }
     setRenderToast({
+      type: 'info',
+      message: '⚡ Sequential Align (Ripple): Voice tracks chained one after another.'
+    });
+    setTimeout(() => setRenderToast(null), 3500);
+  };
+
+  // 🎯 Reset Audio Lip-Sync (Snap all audio start times directly to character video speech start_time)
+  const handleResetAudioAlignment = () => {
+    if (!subtitles || subtitles.length === 0) return;
+    const aligned = resetAudioAlignment(subtitles);
+    setSubtitles(aligned);
+    if (activeVideoId) {
+      setVideoQueue((prev) =>
+        prev.map((v) => (v.id === activeVideoId ? { ...v, subtitles: aligned } : v))
+      );
+    }
+    setRenderToast({
       type: 'success',
-      message: '⚡ Strict Lip-Sync applied: All voices aligned with on-screen characters!'
+      message: '🎯 Lip-Sync Restored: All audio clips snapped to character video speech timing!'
     });
     setTimeout(() => setRenderToast(null), 3500);
   };
@@ -2044,6 +2418,107 @@ export default function App() {
     }
   };
 
+  // 🎙️ Transcribe a specific timeline range (STT for missed dialogue or selected timeline region)
+  const handleTranscribeTimelineRange = async (startTime, endTime) => {
+    const activeItem = videoQueue.find((v) => v.id === activeVideoId);
+    const targetVideo =
+      activeItem?.filePath ||
+      activeItem?.serverFilename ||
+      videoServerFilename ||
+      activeItem?.name ||
+      videoFilename ||
+      '';
+
+    if (!targetVideo) {
+      alert('No video is currently loaded to transcribe. Please select or add a video first.');
+      return;
+    }
+
+    const sTime = Math.max(0, parseFloat(Number(startTime).toFixed(2)));
+    const eTime = parseFloat(Number(endTime).toFixed(2));
+    if (eTime <= sTime) {
+      alert('Invalid selection range for transcription.');
+      return;
+    }
+
+    setIsTranscribing(true);
+    triggerOsd(`🎙️ Transcribing ${formatTime(sTime)} ➔ ${formatTime(eTime)} with Whisper AI...`);
+    try {
+      const res = await fetch('/api/transcribe', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          video_filename: targetVideo,
+          start_time: sTime,
+          end_time: eTime,
+          model_size: 'base',
+          language: 'auto',
+          engine: 'faster-whisper',
+          auto_translate_to_khmer: true,
+          vad_filter: false
+        })
+      });
+
+      if (!res.ok) {
+        const errorData = await res.json().catch(() => ({}));
+        throw new Error(extractErrorMessage(errorData, `Server returned error ${res.status}`));
+      }
+
+      const data = await res.json();
+      if (data.items && data.items.length > 0) {
+        const newFormatted = data.items.map((it) => ({
+          ...it,
+          gender: it.gender || 'Female',
+          audio_status: 'idle',
+          speed: 1.0,
+          translated_text: it.translated_text || null
+        }));
+
+        setSubtitles((prev) => {
+          // Filter out existing placeholder or blank lines inside this exact range if user is re-transcribing
+          const remaining = prev.filter(
+            (p) => !(p.start_time >= sTime - 0.1 && p.end_time <= eTime + 0.1 && (!p.text || p.text.trim() === ''))
+          );
+          const combined = [...remaining, ...newFormatted].sort((a, b) => a.start_time - b.start_time);
+          return combined.map((it, idx) => ({ ...it, index: idx + 1 }));
+        });
+
+        const newIds = newFormatted.map((it) => it.id);
+        setSelectedIds(newIds);
+        triggerOsd(`✅ Transcribed ${newFormatted.length} line(s) at ${formatTime(sTime)} ➔ ${formatTime(eTime)}`);
+      } else {
+        triggerOsd(`⚠️ Whisper did not detect any speech in range ${formatTime(sTime)} ➔ ${formatTime(eTime)}`);
+      }
+    } catch (err) {
+      alert(`Whisper transcription failed: ${err.message}`);
+    } finally {
+      setIsTranscribing(false);
+    }
+  };
+
+  const handleAddSubtitleAtRange = (start, end) => {
+    const newId = `sub_${Date.now()}`;
+    const newStart = Math.max(0, parseFloat(Number(start).toFixed(2)));
+    const newEnd = parseFloat(Number(end).toFixed(2));
+    const newItem = {
+      id: newId,
+      index: subtitles.length + 1,
+      start_time: newStart,
+      end_time: Math.max(newStart + 0.5, newEnd),
+      text: '',
+      translated_text: '',
+      gender: 'Female',
+      speed: 1.0,
+      audio_status: 'idle'
+    };
+    setSubtitles((prev) => {
+      const combined = [...prev, newItem].sort((a, b) => a.start_time - b.start_time);
+      return combined.map((it, idx) => ({ ...it, index: idx + 1 }));
+    });
+    setSelectedIds([newId]);
+    triggerOsd(`➕ Added subtitle block at ${formatTime(newStart)} ➔ ${formatTime(newEnd)}`);
+  };
+
   // Translate subtitles (Google Free or Gemini AI)
   const handleStartTranslate = async (params = {}) => {
     if (subtitles.length === 0) {
@@ -2103,7 +2578,8 @@ export default function App() {
           provider: provider,
           source_lang: sourceLang,
           target_lang: targetLang,
-          gemini_api_key: geminiApiKey
+          gemini_api_key: geminiApiKey,
+          dub_fit: options.dub_fit !== undefined ? options.dub_fit : true
         })
       });
 
@@ -2145,6 +2621,235 @@ export default function App() {
       setTimeout(() => setRenderToast(null), 4000);
     } finally {
       setIsTranslating(false);
+      setStatusMessage('');
+    }
+  };
+
+  // ⚡ AI Dub-Fit Polish (Condense and adapt Khmer translated lines to fit speech slots)
+  const handleDubFitPolish = async (mode = 'all') => {
+    if (subtitles.length === 0) {
+      alert('No subtitles loaded to fit.');
+      return;
+    }
+
+    let targetItems = subtitles;
+    if (mode === 'selected') {
+      targetItems = selectedIds.length > 0 ? subtitles.filter((s) => selectedIds.includes(s.id)) : subtitles;
+    } else if (mode === 'overlapping') {
+      const { overlapMap } = computeAudioOverlaps(subtitles);
+      targetItems = subtitles.filter((s) => overlapMap[s.id] || s.is_duration_exceeded);
+      if (targetItems.length === 0) {
+        targetItems = subtitles;
+      }
+    }
+
+    if (targetItems.length === 0) {
+      alert('No subtitle lines selected for Dub-Fit.');
+      return;
+    }
+
+    setIsDubFitting(true);
+    setStatusMessage(`⚡ AI Dub-Fitting ${targetItems.length} lines to speech timing...`);
+    setRenderToast({
+      type: 'info',
+      message: `⚡ Dub-Fitting ${targetItems.length} lines to exact speech slots...`
+    });
+
+    try {
+      const sanitizedPayload = targetItems.map((item, idx) => ({
+        id: String(item.id || `sub_${idx + 1}`),
+        index: typeof item.index === 'number' ? item.index : idx + 1,
+        start_time: typeof item.start_time === 'number' ? item.start_time : parseFloat(item.start_time) || 0,
+        end_time: typeof item.end_time === 'number' ? item.end_time : parseFloat(item.end_time) || 0,
+        text: item.text !== undefined && item.text !== null ? String(item.text) : '',
+        translated_text: item.translated_text || null,
+        gender: item.gender || 'Female',
+        audio_status: item.audio_status || 'idle',
+        speed: typeof item.speed === 'number' ? item.speed : 1.0,
+        speaker: item.speaker || 'Narrator'
+      }));
+
+      const geminiApiKey = localStorage.getItem('mk_gemini_api_key') || null;
+
+      const res = await fetch('/api/translate/dub-fit', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          items: sanitizedPayload,
+          target_lang: 'km',
+          gemini_api_key: geminiApiKey
+        })
+      });
+
+      if (!res.ok) {
+        const errorData = await res.json().catch(() => ({}));
+        const errMsg = extractErrorMessage(errorData, `Server returned status ${res.status}`);
+        throw new Error(errMsg);
+      }
+
+      const data = await res.json();
+      if (data.items) {
+        const lookup = {};
+        data.items.forEach((it) => {
+          lookup[it.id] = it.translated_text;
+        });
+        const updated = subtitles.map((s) =>
+          lookup[s.id] !== undefined ? { ...s, translated_text: lookup[s.id] } : s
+        );
+        setSubtitles(updated);
+
+        if (activeVideoId) {
+          setVideoQueue((prev) =>
+            prev.map((v) => (v.id === activeVideoId ? { ...v, subtitles: updated } : v))
+          );
+        }
+
+        setRenderToast({
+          type: 'success',
+          message: `⚡ AI Dub-Fit polished ${targetItems.length} lines!`
+        });
+        setTimeout(() => setRenderToast(null), 3500);
+      }
+    } catch (err) {
+      console.error('Dub-Fit failed:', err);
+      alert(`Dub-Fit failed: ${err.message}`);
+      setRenderToast({ type: 'error', message: `Dub-Fit failed: ${err.message}` });
+      setTimeout(() => setRenderToast(null), 4000);
+    } finally {
+      setIsDubFitting(false);
+      setStatusMessage('');
+    }
+  };
+
+  // 🎭 Series Cast Manager handlers
+  const handleSaveCast = (newCast) => {
+    setCastMembers(newCast);
+    try {
+      localStorage.setItem('mk_series_cast', JSON.stringify(newCast));
+    } catch (e) {
+      console.warn('Failed saving cast to localStorage', e);
+    }
+  };
+
+  const handleAssignCastToItems = (castMember, itemIds) => {
+    const updated = subtitles.map((s) => {
+      if (itemIds.includes(s.id)) {
+        return {
+          ...s,
+          speaker: castMember.name,
+          gender: castMember.gender
+        };
+      }
+      return s;
+    });
+    setSubtitles(updated);
+    if (activeVideoId) {
+      setVideoQueue((prev) =>
+        prev.map((v) => (v.id === activeVideoId ? { ...v, subtitles: updated } : v))
+      );
+    }
+    setRenderToast({
+      type: 'success',
+      message: `🎭 Assigned ${itemIds.length} lines to ${castMember.name} (${castMember.gender})`
+    });
+    setTimeout(() => setRenderToast(null), 3000);
+  };
+
+  // ⚡ Auto Pitch-Preserved Speed-Stretch (Stretches exceeded audio clips to fit exactly inside subtitle slots)
+  const handleAutoSpeedFit = async (mode = 'exceeded', singleId = null) => {
+    if (subtitles.length === 0) {
+      alert('No subtitles loaded.');
+      return;
+    }
+
+    let targetItems = subtitles;
+    if (mode === 'single' && singleId) {
+      targetItems = subtitles.filter((s) => s.id === singleId);
+    } else if (mode === 'selected') {
+      targetItems = selectedIds.length > 0 ? subtitles.filter((s) => selectedIds.includes(s.id)) : subtitles;
+    } else if (mode === 'exceeded') {
+      const { overlapMap } = computeAudioOverlaps(subtitles);
+      targetItems = subtitles.filter(
+        (s) => (s.audio_url && s.is_duration_exceeded) || overlapMap[s.id]
+      );
+      if (targetItems.length === 0) {
+        targetItems = subtitles.filter((s) => s.audio_url);
+      }
+    }
+
+    const itemsWithAudio = targetItems.filter((s) => s.audio_url);
+    if (itemsWithAudio.length === 0) {
+      alert('No audio clips to speed-stretch. Please generate voice audio first.');
+      return;
+    }
+
+    setIsSpeedFitting(true);
+    setStatusMessage(`⚡ Auto Speed-Stretching ${itemsWithAudio.length} audio clips to fit slots...`);
+    setRenderToast({
+      type: 'info',
+      message: `⚡ Speed-Stretching ${itemsWithAudio.length} audio clips (Pitch-Preserved)...`
+    });
+
+    try {
+      const res = await fetch('/api/tts/auto-speed-fit', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          items: itemsWithAudio,
+          max_tempo: 1.45,
+          min_slot_duration: 0.4
+        })
+      });
+
+      if (!res.ok) {
+        const errData = await res.json().catch(() => ({}));
+        throw new Error(errData.detail || `Server status ${res.status}`);
+      }
+
+      const data = await res.json();
+      if (data.items) {
+        const lookup = {};
+        data.items.forEach((it) => {
+          lookup[it.id] = it;
+        });
+
+        const updated = subtitles.map((s) => {
+          if (lookup[s.id]) {
+            const fit = lookup[s.id];
+            const startTime = Number(s.start_time || 0);
+            return {
+              ...s,
+              audio_start: startTime,
+              audio_url: fit.audio_url,
+              audio_duration: fit.audio_duration,
+              audio_end: Number((startTime + fit.audio_duration).toFixed(2)),
+              speed: fit.speed,
+              is_duration_exceeded: fit.is_duration_exceeded
+            };
+          }
+          return s;
+        });
+
+        setSubtitles(updated);
+        if (activeVideoId) {
+          setVideoQueue((prev) =>
+            prev.map((v) => (v.id === activeVideoId ? { ...v, subtitles: updated } : v))
+          );
+        }
+
+        setRenderToast({
+          type: 'success',
+          message: `⚡ Auto Speed-Fit complete for ${itemsWithAudio.length} lines!`
+        });
+        setTimeout(() => setRenderToast(null), 3500);
+      }
+    } catch (err) {
+      console.error('Auto speed fit error:', err);
+      alert(`Auto Speed-Fit failed: ${err.message}`);
+      setRenderToast({ type: 'error', message: `Speed-Fit failed: ${err.message}` });
+      setTimeout(() => setRenderToast(null), 4000);
+    } finally {
+      setIsSpeedFitting(false);
       setStatusMessage('');
     }
   };
@@ -2200,6 +2905,18 @@ export default function App() {
       setVideoDuration(0);
       setBgmUrl(null);
       setBgmFilename(null);
+      setCleanBgmUrl(null);
+      setCleanBgmFilename(null);
+      setCleanBgmTitle(null);
+      if (bgmAudioRef.current) {
+        bgmAudioRef.current.pause();
+        bgmAudioRef.current.src = '';
+      }
+      try {
+        localStorage.removeItem('mk_clean_bgm_url');
+        localStorage.removeItem('mk_clean_bgm_filename');
+        localStorage.removeItem('mk_clean_bgm_title');
+      } catch (e) { }
       setCurrentTime(0);
       audioSyncCache.current = {};
       await handlePurgeStorage(true);
@@ -2400,14 +3117,20 @@ export default function App() {
         burn_subtitles: subSettings.subtitleMode !== 'none',
         use_translation: subSettings.subtitleMode === 'khmer',
         include_dubbing: wantDubbing,
-        mute_original_audio: wantDubbing ? wantMuteOriginal : false,
+        mute_original_audio: subSettings.muteOriginalAudio !== undefined ? Boolean(subSettings.muteOriginalAudio) : (wantDubbing ? wantMuteOriginal : false),
         add_logo_watermark: Boolean(subSettings.addLogoWatermark),
+        watermark_custom_path: subSettings.watermarkCustomPath || null,
         watermark_position: subSettings.watermarkPosition || 'top_right',
         watermark_size: subSettings.watermarkSize || 90,
         watermark_opacity: (subSettings.watermarkOpacity || 85) / 100,
         watermark_margin: subSettings.watermarkMargin || 20,
-        background_ducking_volume: 0.25,
-        use_amf_gpu: true,
+        enable_text_watermark: Boolean(subSettings.enableTextWatermark),
+        text_watermark_text: subSettings.textWatermarkContent || '',
+        text_watermark_position: subSettings.textWatermarkPosition || 'top_right',
+        text_watermark_font_size: subSettings.textWatermarkSize || 22,
+        text_watermark_opacity: (subSettings.textWatermarkOpacity || 80) / 100,
+        watermark_auto_move: Boolean(subSettings.textWatermarkAutoMove),
+        watermark_move_interval: subSettings.watermarkMoveInterval || 10,
         enable_delogo: Boolean(subSettings.enableDelogo),
         delogo_mode: subSettings.delogoMode || 'blur',
         delogo_area: subSettings.delogoArea || 'bottom_subtitles',
@@ -2421,7 +3144,30 @@ export default function App() {
         anti_copyright_zoom: parseFloat(subSettings.antiCopyrightZoom) || 1.03,
         anti_copyright_color: subSettings.antiCopyrightColor !== undefined ? subSettings.antiCopyrightColor : true,
         anti_copyright_speed: parseFloat(subSettings.antiCopyrightSpeed) || 1.03,
-        primary_color: (subSettings.stylePreset === 'modern_yellow' || subSettings.stylePreset === 'box_yellow') ? '&H0000FFFF' : '&H00FFFFFF',
+        mirror_horizontal: Boolean(subSettings.antiCopyrightFlip),
+        flip_vertical: Boolean(subSettings.flipVertical),
+        rotate_angle: subSettings.rotateAngle || 0,
+        aspect_ratio: subSettings.videoAspect || '16:9',
+        enable_episode_badge: Boolean(subSettings.enableEpisodeBadge),
+        episode_badge_text: subSettings.episodeBadgeText || 'EP',
+        episode_badge_start: parseInt(subSettings.episodeBadgeStart, 10) || 1,
+        episode_badge_position: subSettings.episodeBadgePosition || 'top_left',
+        episode_badge_style: subSettings.episodeBadgeStyle || 'modern_pill',
+        smart_ducking: subSettings.smartDucking !== false,
+        background_ducking_volume: (subSettings.duckingVol || 25) / 100,
+        bgm_crossfade: subSettings.bgmCrossfade !== false,
+        bgm_fade_in: parseFloat(subSettings.bgmFadeIn) || 2.0,
+        bgm_fade_out: parseFloat(subSettings.bgmFadeOut) || 3.0,
+        use_amf_gpu: subSettings.useAmfGpu !== false,
+        primary_color: subSettings.stylePreset === 'anime_bold'
+          ? '&H0000FFFF'
+          : subSettings.stylePreset === 'cinema_gold'
+          ? '&H0014D7FF'
+          : subSettings.stylePreset === 'horror_red'
+          ? '&H002A2AFF'
+          : (subSettings.stylePreset === 'modern_yellow' || subSettings.stylePreset === 'box_yellow')
+          ? '&H0000FFFF'
+          : '&H00FFFFFF',
         outline_color: '&H00000000',
         ...(isCustomObject ? customOptions : {})
       };
@@ -2629,11 +3375,10 @@ export default function App() {
         return;
       }
 
-      // 8. Open Export Modal (Ctrl + E)
+      // 8. One-Click Render Video (Ctrl + E)
       if ((e.ctrlKey || e.metaKey) && (e.key === 'e' || e.key === 'E')) {
         e.preventDefault();
-        setExportType('burn');
-        setExportModalOpen(true);
+        handleOneClickRender();
         return;
       }
 
@@ -2906,36 +3651,6 @@ export default function App() {
               {videoFilename || 'No video active'}
             </span>
           </div>
-
-          {videoUrl && (
-            <button
-              type="button"
-              onClick={handleOpenInVlc}
-              disabled={isLaunchingVlc}
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                gap: '4px',
-                padding: '3px 8px',
-                borderRadius: '5px',
-                border: '1px solid rgba(249, 115, 22, 0.45)',
-                backgroundColor: 'rgba(249, 115, 22, 0.15)',
-                color: '#fb923c',
-                fontSize: '10px',
-                fontWeight: 600,
-                cursor: 'pointer',
-                flexShrink: 0
-              }}
-              title="Open video & subtitles in desktop VLC Media Player"
-            >
-              <svg width="11" height="11" viewBox="0 0 24 24" fill="none">
-                <path d="m3 21 6.5-17a2 2 0 0 1 3.8 0L21 21" stroke="#f97316" strokeWidth="2.2" fill="#f97316" fillOpacity="0.35" />
-                <path d="M5.5 16h13" stroke="#ffffff" strokeWidth="2.2" />
-                <path d="M8 10h8" stroke="#ffffff" strokeWidth="2.2" />
-              </svg>
-              <span>{isLaunchingVlc ? 'Launching...' : 'VLC Player'}</span>
-            </button>
-          )}
         </div>
 
         {/* Center: The Guided 4-Step Workflow Stepper */}
@@ -2951,10 +3666,10 @@ export default function App() {
             style={{
               display: 'flex',
               alignItems: 'center',
-              gap: '5px',
-              padding: '4px 10px',
-              borderRadius: '6px',
-              fontSize: '11px',
+              gap: '4px',
+              padding: '2px 8px',
+              borderRadius: '5px',
+              fontSize: '10px',
               fontWeight: 600,
               cursor: !videoUrl || isTranscribing ? 'not-allowed' : 'pointer',
               border: `1px solid ${subtitles.length > 0 ? '#10b981' : !videoUrl ? 'var(--border-color)' : '#ef4444'}`,
@@ -2972,10 +3687,10 @@ export default function App() {
               <Mic size={11} />
             )}
             <span>1. Auto-Sub</span>
-            {subtitles.length > 0 && <span style={{ fontSize: '10px', opacity: 0.8 }}>({subtitles.length})</span>}
+            {subtitles.length > 0 && <span style={{ fontSize: '9px', opacity: 0.8 }}>({subtitles.length})</span>}
           </button>
 
-          <ChevronRight size={12} style={{ color: 'var(--text-muted)', opacity: 0.5 }} />
+          <ChevronRight size={11} style={{ color: 'var(--text-muted)', opacity: 0.5 }} />
 
           {/* Step 2: Translate to Khmer */}
           <button
@@ -2985,10 +3700,10 @@ export default function App() {
             style={{
               display: 'flex',
               alignItems: 'center',
-              gap: '5px',
-              padding: '4px 10px',
-              borderRadius: '6px',
-              fontSize: '11px',
+              gap: '4px',
+              padding: '2px 8px',
+              borderRadius: '5px',
+              fontSize: '10px',
               fontWeight: 600,
               cursor: subtitles.length === 0 || isTranslating ? 'not-allowed' : 'pointer',
               border: `1px solid ${subtitles.some(s => s.translated_text) ? '#10b981' : subtitles.length > 0 ? '#f59e0b' : 'var(--border-color)'}`,
@@ -3008,7 +3723,7 @@ export default function App() {
             <span>2. Translate Khmer</span>
           </button>
 
-          <ChevronRight size={12} style={{ color: 'var(--text-muted)', opacity: 0.5 }} />
+          <ChevronRight size={11} style={{ color: 'var(--text-muted)', opacity: 0.5 }} />
 
           {/* Step 3: AI Dubbing Voiceover */}
           <button
@@ -3018,10 +3733,10 @@ export default function App() {
             style={{
               display: 'flex',
               alignItems: 'center',
-              gap: '5px',
-              padding: '4px 10px',
-              borderRadius: '6px',
-              fontSize: '11px',
+              gap: '4px',
+              padding: '2px 8px',
+              borderRadius: '5px',
+              fontSize: '10px',
               fontWeight: 600,
               cursor: subtitles.length === 0 || isGeneratingAudio ? 'not-allowed' : 'pointer',
               border: `1px solid ${subtitles.some(s => s.audio_url || s.audio_status === 'ready') ? '#10b981' : subtitles.some(s => s.translated_text) ? '#c084fc' : 'var(--border-color)'}`,
@@ -3041,39 +3756,42 @@ export default function App() {
             <span>3. AI Dubbing</span>
           </button>
 
-          <ChevronRight size={12} style={{ color: 'var(--text-muted)', opacity: 0.5 }} />
+          <ChevronRight size={11} style={{ color: 'var(--text-muted)', opacity: 0.5 }} />
 
-          {/* Step 4: Export / Split / Burn */}
+          {/* Step 4: One-Click Render Video */}
           <button
             type="button"
-            onClick={() => {
-              setExportType('burn');
-              setExportModalOpen(true);
-            }}
-            disabled={!videoUrl}
+            onClick={() => handleOneClickRender()}
+            disabled={!videoUrl || isRendering}
             style={{
               display: 'flex',
               alignItems: 'center',
-              gap: '5px',
-              padding: '4px 12px',
-              borderRadius: '6px',
-              fontSize: '11px',
+              gap: '4px',
+              padding: '2px 9px',
+              borderRadius: '5px',
+              fontSize: '10px',
               fontWeight: 700,
-              cursor: !videoUrl ? 'not-allowed' : 'pointer',
+              cursor: !videoUrl || isRendering ? 'not-allowed' : 'pointer',
               border: !videoUrl ? '1px solid var(--border-color)' : 'none',
               background: !videoUrl
                 ? 'var(--bg-base)'
-                : lastRenderedVideo
-                  ? 'linear-gradient(135deg, #059669 0%, #10b981 100%)'
-                  : 'linear-gradient(135deg, #ef4444 0%, #ea580c 100%)',
+                : isRendering
+                  ? '#1e3a8a'
+                  : lastRenderedVideo
+                    ? 'linear-gradient(135deg, #059669 0%, #10b981 100%)'
+                    : 'linear-gradient(135deg, #ef4444 0%, #ea580c 100%)',
               color: !videoUrl ? 'var(--text-muted)' : '#ffffff',
-              boxShadow: !videoUrl ? 'none' : '0 2px 8px rgba(239, 68, 68, 0.3)',
+              boxShadow: !videoUrl ? 'none' : '0 1px 6px rgba(239, 68, 68, 0.3)',
               transition: 'all 0.15s ease'
             }}
-            title="Step 4: Burn subtitles, merge episodes, or split into 30m parts"
+            title="Step 4: One-Click Render Video directly with AMF GPU"
           >
-            <Flame size={12} style={{ color: !videoUrl ? 'var(--text-muted)' : '#ffffff' }} />
-            <span>4. Export Video</span>
+            {isRendering ? (
+              <RefreshCw size={11} className="animate-spin" style={{ color: '#ffffff' }} />
+            ) : (
+              <Flame size={11} style={{ color: !videoUrl ? 'var(--text-muted)' : '#ffffff' }} />
+            )}
+            <span>{isRendering ? `Rendering ${renderProgress}%` : '4. Render Video'}</span>
           </button>
         </div>
 
@@ -3103,7 +3821,7 @@ export default function App() {
         </div>
       </header>
 
-      {/* 1. Subtitle Studio Complete Workspace (Queue + Player + Table + Timeline + Status Bar) */}
+      {/* Main Studio Body */}
       <div
         style={{
           display: 'flex',
@@ -3133,7 +3851,7 @@ export default function App() {
           onOpenSettings={() => setSettingsModalOpen(true)}
           onOpenShortcuts={() => setShortcutsModalOpen(true)}
           onOpenExportModal={() => {
-            setExportType('burn');
+            setExportType('merge');
             setExportModalOpen(true);
           }}
         />
@@ -3146,19 +3864,20 @@ export default function App() {
             borderRight: '1px solid var(--border-color)',
             display: 'flex',
             flexDirection: 'column',
-            overflow: 'hidden',
+            overflowY: 'auto',
+            overflowX: 'hidden',
             flexShrink: 0,
             height: '100%'
           }}
         >
-          <div style={{ padding: '10px 12px', display: 'flex', flexDirection: 'column', gap: '8px', height: '100%', boxSizing: 'border-box' }}>
+          <div style={{ padding: '10px 12px', display: 'flex', flexDirection: 'column', gap: '8px', minHeight: 'min-content', boxSizing: 'border-box' }}>
             {/* Video Canvas Box with VLC Double-click Fullscreen & OSD */}
             <div
               ref={videoContainerRef}
               onDoubleClick={handleToggleFullscreen}
               style={{
-                aspectRatio: '16/9',
-                maxHeight: isFullscreen ? 'none' : '230px',
+                aspectRatio: subSettings.videoAspect === '9:16' ? '9/16' : '16/9',
+                maxHeight: isFullscreen ? 'none' : (subSettings.videoAspect === '9:16' ? '280px' : '205px'),
                 backgroundColor: '#000',
                 borderRadius: isFullscreen ? '0' : '8px',
                 border: isFullscreen ? 'none' : '1px solid var(--border-color)',
@@ -3174,11 +3893,43 @@ export default function App() {
             >
               {videoUrl ? (
                 <>
+                  {/* 9:16 Blurred Background Video for TikTok / Shorts / Reels */}
+                  {subSettings.videoAspect === '9:16' && (
+                    <video
+                      src={videoUrl}
+                      muted
+                      style={{
+                        position: 'absolute',
+                        width: '100%',
+                        height: '100%',
+                        objectFit: 'cover',
+                        filter: 'blur(16px) brightness(0.65)',
+                        transform: (subSettings.enableAntiCopyright && subSettings.antiCopyrightFlip) ? 'scaleX(-1.2) scaleY(1.2)' : 'scale(1.2)',
+                        pointerEvents: 'none',
+                        zIndex: 1
+                      }}
+                      ref={(el) => {
+                        if (el && videoRef.current && Math.abs(el.currentTime - videoRef.current.currentTime) > 0.3) {
+                          el.currentTime = videoRef.current.currentTime;
+                          if (videoRef.current.paused) el.pause(); else el.play().catch(() => {});
+                        }
+                      }}
+                    />
+                  )}
+
                   <video
                     ref={videoRef}
                     src={videoUrl}
                     muted={isAudioMutedToggle || isVideoMuted}
-                    style={{ width: '100%', height: '100%', objectFit: 'contain' }}
+                    style={{
+                      width: '100%',
+                      height: '100%',
+                      objectFit: 'contain',
+                      position: 'relative',
+                      zIndex: 2,
+                      transform: `${(subSettings.enableAntiCopyright && subSettings.antiCopyrightFlip) ? 'scaleX(-1)' : 'scaleX(1)'} ${subSettings.flipVertical ? 'scaleY(-1)' : 'scaleY(1)'} rotate(${subSettings.rotateAngle || 0}deg)`,
+                      transition: 'transform 0.2s ease'
+                    }}
                     onTimeUpdate={() => {
                       if (videoRef.current) setCurrentTime(videoRef.current.currentTime);
                     }}
@@ -3190,6 +3941,211 @@ export default function App() {
                     }}
                     onClick={togglePlay}
                   />
+
+                  {/* Anti-Copyright Safe Shield (Mirrored Indicator) */}
+                  {subSettings.enableAntiCopyright && subSettings.antiCopyrightFlip && (
+                    <div
+                      style={{
+                        position: 'absolute',
+                        top: '8px',
+                        left: '8px',
+                        fontSize: '9px',
+                        color: '#34d399',
+                        backgroundColor: 'rgba(5, 150, 105, 0.6)',
+                        border: '1px solid rgba(5, 150, 105, 0.8)',
+                        padding: '2px 6px',
+                        borderRadius: '4px',
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: '3px',
+                        zIndex: 10,
+                        fontWeight: 700,
+                        pointerEvents: 'none',
+                        backdropFilter: 'blur(4px)'
+                      }}
+                    >
+                      <Shield size={10} />
+                      <span>MIRROR FLIP</span>
+                    </div>
+                  )}
+
+                  {/* Interactive Draggable & Resizable Delogo / Shape Blur Box */}
+                  {subSettings.enableDelogo && (
+                    <div
+                      onMouseDown={handleBlurMouseDown}
+                      style={{
+                        position: 'absolute',
+                        left: `${subSettings.delogoXPct ?? 0}%`,
+                        top: `${subSettings.delogoYPct ?? 86}%`,
+                        width: `${subSettings.delogoWPct ?? 100}%`,
+                        height: `${subSettings.delogoHeightPct ?? 14}%`,
+                        borderRadius: subSettings.delogoShape === 'pill' ? '9999px' : '4px',
+                        cursor: isDraggingBlur ? 'grabbing' : 'grab',
+                        boxSizing: 'border-box',
+                        zIndex: 8,
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        userSelect: 'none',
+                        transition: isDraggingBlur || isResizingBlur ? 'none' : 'all 0.1s ease',
+                        ...(subSettings.delogoMode === 'black_bar'
+                          ? { backgroundColor: 'rgba(0, 0, 0, 0.95)', border: '1.5px dashed #ef4444' }
+                          : subSettings.delogoMode === 'pixelate'
+                          ? {
+                              backgroundColor: 'rgba(15, 23, 42, 0.7)',
+                              backdropFilter: 'blur(3px)',
+                              backgroundImage: 'radial-gradient(rgba(255,255,255,0.7) 1px, transparent 1px), radial-gradient(rgba(0,0,0,0.8) 1px, transparent 1px)',
+                              backgroundSize: '8px 8px, 8px 8px',
+                              border: '1.5px dashed #38bdf8'
+                            }
+                          : subSettings.delogoMode === 'frosted'
+                          ? { backgroundColor: 'rgba(0, 0, 0, 0.55)', backdropFilter: 'blur(10px) saturate(140%)', border: '1.5px dashed #a855f7' }
+                          : { backgroundColor: 'rgba(30, 41, 59, 0.55)', backdropFilter: 'blur(14px) saturate(160%)', border: '1.5px dashed #f59e0b' })
+                      }}
+                      title="Click & Drag to move • Drag corner (↘) to resize"
+                    >
+                      <div
+                        style={{
+                          fontSize: '9px',
+                          fontWeight: 700,
+                          color: subSettings.delogoMode === 'black_bar' ? '#fca5a5' : subSettings.delogoMode === 'pixelate' ? '#7dd3fc' : '#fde047',
+                          backgroundColor: 'rgba(0, 0, 0, 0.75)',
+                          padding: '2px 5px',
+                          borderRadius: '4px',
+                          display: 'flex',
+                          alignItems: 'center',
+                          gap: '3px',
+                          pointerEvents: 'none'
+                        }}
+                      >
+                        <Move size={8} />
+                        <span>
+                          {subSettings.delogoMode === 'blur' ? 'BLUR' : subSettings.delogoMode === 'pixelate' ? 'PIXEL' : 'BAR'}
+                        </span>
+                        <span style={{ opacity: 0.8, fontSize: '8px' }}>
+                          ({Math.round(subSettings.delogoWPct ?? 100)}%×{Math.round(subSettings.delogoHeightPct ?? 14)}%)
+                        </span>
+                      </div>
+                      <div
+                        onMouseDown={handleResizeMouseDown}
+                        style={{
+                          position: 'absolute',
+                          right: 0,
+                          bottom: 0,
+                          width: '14px',
+                          height: '14px',
+                          cursor: 'nwse-resize',
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                          backgroundColor: '#f59e0b',
+                          color: '#000',
+                          borderRadius: '3px 0 3px 0',
+                          fontSize: '10px',
+                          fontWeight: 900,
+                          lineHeight: 1,
+                          userSelect: 'none',
+                          zIndex: 10
+                        }}
+                        title="Drag corner to resize shape blur"
+                      >
+                        ↘
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Live Logo Watermark Overlay */}
+                  {subSettings.addLogoWatermark && (
+                    <div
+                      style={{
+                        position: 'absolute',
+                        ...(subSettings.watermarkPosition === 'top_left'
+                          ? { top: `${Math.round((subSettings.watermarkMargin || 20) * 0.35)}px`, left: `${Math.round((subSettings.watermarkMargin || 20) * 0.35)}px` }
+                          : subSettings.watermarkPosition === 'bottom_left'
+                          ? { bottom: `${Math.round((subSettings.watermarkMargin || 20) * 0.35 + 30)}px`, left: `${Math.round((subSettings.watermarkMargin || 20) * 0.35)}px` }
+                          : subSettings.watermarkPosition === 'bottom_right'
+                          ? { bottom: `${Math.round((subSettings.watermarkMargin || 20) * 0.35 + 30)}px`, right: `${Math.round((subSettings.watermarkMargin || 20) * 0.35)}px` }
+                          : { top: `${Math.round((subSettings.watermarkMargin || 20) * 0.35)}px`, right: `${Math.round((subSettings.watermarkMargin || 20) * 0.35)}px` }),
+                        opacity: (subSettings.watermarkOpacity || 85) / 100,
+                        zIndex: 7,
+                        pointerEvents: 'none'
+                      }}
+                    >
+                      <img
+                        src={subSettings.watermarkCustomUrl || (subSettings.watermarkCustomPath ? `/api/video/${subSettings.watermarkCustomPath}` : '/assets/logo.png')}
+                        alt="Watermark"
+                        style={{
+                          width: `${Math.max(35, Math.min(100, Math.round((subSettings.watermarkSize || 90) * 0.55)))}px`,
+                          height: 'auto',
+                          objectFit: 'contain',
+                          filter: 'drop-shadow(0 2px 4px rgba(0,0,0,0.8))'
+                        }}
+                        onError={(e) => { e.target.style.display = 'none'; }}
+                      />
+                    </div>
+                  )}
+
+                  {/* Live Text Watermark Overlay */}
+                  {subSettings.enableTextWatermark && subSettings.textWatermarkContent && (
+                    <div
+                      style={{
+                        position: 'absolute',
+                        ...(subSettings.textWatermarkPosition === 'top_left'
+                          ? { top: '8px', left: '8px' }
+                          : subSettings.textWatermarkPosition === 'bottom_left'
+                          ? { bottom: '38px', left: '8px' }
+                          : subSettings.textWatermarkPosition === 'bottom_right'
+                          ? { bottom: '38px', right: '8px' }
+                          : { top: '8px', right: '8px' }),
+                        opacity: (subSettings.textWatermarkOpacity || 80) / 100,
+                        fontSize: `${Math.round((subSettings.textWatermarkSize || 22) * 0.55)}px`,
+                        fontWeight: 700,
+                        color: '#ffffff',
+                        textShadow: '0 1px 3px rgba(0,0,0,0.9), 0 0 4px rgba(0,0,0,0.8)',
+                        zIndex: 7,
+                        pointerEvents: 'none'
+                      }}
+                    >
+                      {subSettings.textWatermarkContent}
+                    </div>
+                  )}
+
+                  {/* Live Episode Badge Overlay */}
+                  {subSettings.enableEpisodeBadge && (
+                    <div
+                      style={{
+                        position: 'absolute',
+                        ...(subSettings.episodeBadgePosition === 'top_right'
+                          ? { top: '8px', right: '8px' }
+                          : subSettings.episodeBadgePosition === 'top_center'
+                          ? { top: '8px', left: '50%', transform: 'translateX(-50%)' }
+                          : subSettings.episodeBadgePosition === 'bottom_left'
+                          ? { bottom: '38px', left: '8px' }
+                          : subSettings.episodeBadgePosition === 'bottom_right'
+                          ? { bottom: '38px', right: '8px' }
+                          : { top: '8px', left: '8px' }),
+                        padding: '3px 8px',
+                        borderRadius: subSettings.episodeBadgeStyle === 'modern_pill' ? '9999px' : '4px',
+                        fontSize: '10px',
+                        fontWeight: 700,
+                        zIndex: 8,
+                        pointerEvents: 'none',
+                        backgroundColor: subSettings.episodeBadgeStyle === 'cinema_red'
+                          ? 'rgba(220, 38, 38, 0.85)'
+                          : subSettings.episodeBadgeStyle === 'gold_badge'
+                          ? 'rgba(217, 119, 6, 0.85)'
+                          : subSettings.episodeBadgeStyle === 'dark_box'
+                          ? 'rgba(0, 0, 0, 0.85)'
+                          : 'rgba(255, 255, 255, 0.2)',
+                        backdropFilter: 'blur(4px)',
+                        color: '#ffffff',
+                        border: '1px solid rgba(255, 255, 255, 0.3)',
+                        boxShadow: '0 2px 6px rgba(0,0,0,0.5)'
+                      }}
+                    >
+                      {subSettings.episodeBadgeText || 'ភាគទី'} {subSettings.episodeBadgeStart || 1}
+                    </div>
+                  )}
 
                   {/* VLC On-Screen Display (OSD) Badge */}
                   {speedOsd && (
@@ -3235,19 +4191,32 @@ export default function App() {
                         backgroundColor: (subSettings.stylePreset === 'box_dark' || subSettings.stylePreset === 'box_yellow')
                           ? 'rgba(0, 0, 0, 0.90)'
                           : 'transparent',
-                        color: (subSettings.stylePreset === 'modern_yellow' || subSettings.stylePreset === 'box_yellow')
+                        color: subSettings.stylePreset === 'anime_bold'
+                          ? '#fef08a'
+                          : subSettings.stylePreset === 'cinema_gold'
+                          ? '#ffd700'
+                          : subSettings.stylePreset === 'horror_red'
+                          ? '#ef4444'
+                          : (subSettings.stylePreset === 'modern_yellow' || subSettings.stylePreset === 'box_yellow')
                           ? '#facc15'
                           : '#ffffff',
                         fontSize: `${Math.max(10, Math.min(18, Math.round((subSettings.fontSize || 24) * 0.55)))}px`,
-                        fontWeight: 700,
+                        fontWeight: subSettings.stylePreset === 'anime_bold' ? 800 : 700,
                         padding: (subSettings.stylePreset === 'box_dark' || subSettings.stylePreset === 'box_yellow') ? '2px 8px' : '1px 4px',
                         borderRadius: (subSettings.stylePreset === 'box_dark' || subSettings.stylePreset === 'box_yellow') ? '4px' : '0',
                         textAlign: 'center',
                         maxWidth: '92%',
                         pointerEvents: 'none',
                         lineHeight: 1.3,
+                        zIndex: 9,
                         boxShadow: (subSettings.stylePreset === 'box_dark' || subSettings.stylePreset === 'box_yellow') ? '0 2px 6px rgba(0,0,0,0.8)' : 'none',
-                        textShadow: (subSettings.stylePreset === 'box_dark' || subSettings.stylePreset === 'box_yellow')
+                        textShadow: subSettings.stylePreset === 'anime_bold'
+                          ? '2px 2px 0 #000, -2px -2px 0 #000, 2px -2px 0 #000, -2px 2px 0 #000, 0 3px 6px rgba(0,0,0,0.95)'
+                          : subSettings.stylePreset === 'cinema_gold'
+                          ? '0 0 8px rgba(255, 215, 0, 0.6), 1.5px 1.5px 0 #000, -1.5px -1.5px 0 #000, 0 2px 5px rgba(0,0,0,0.9)'
+                          : subSettings.stylePreset === 'horror_red'
+                          ? '0 0 8px rgba(239, 68, 68, 0.6), 1.5px 1.5px 0 #000, -1.5px -1.5px 0 #000, 0 2px 5px rgba(0,0,0,0.9)'
+                          : (subSettings.stylePreset === 'box_dark' || subSettings.stylePreset === 'box_yellow')
                           ? '1px 1px 2px rgba(0,0,0,0.8)'
                           : '1.5px 1.5px 0 #000, -1.5px -1.5px 0 #000, 1.5px -1.5px 0 #000, -1.5px 1.5px 0 #000, 0 2px 4px rgba(0,0,0,0.9)'
                       }}
@@ -3486,30 +4455,6 @@ export default function App() {
                     )}
                   </div>
 
-                  {/* 📸 Quick Frame Capture Button (Option 2: 1080p for Photoshop/Canva) */}
-                  <button
-                    type="button"
-                    onClick={handleCaptureVideoFrame}
-                    className="btn-secondary"
-                    style={{
-                      padding: '3px 8px',
-                      display: 'flex',
-                      alignItems: 'center',
-                      gap: '4px',
-                      color: '#38bdf8',
-                      borderColor: 'rgba(56, 189, 248, 0.4)',
-                      backgroundColor: 'rgba(56, 189, 248, 0.1)',
-                      fontSize: '11px',
-                      fontWeight: 600,
-                      cursor: !videoUrl ? 'not-allowed' : 'pointer'
-                    }}
-                    title="📸 ថតយករូបប្លង់ច្បាស់ពីវីដេអូ (1080p Frame Capture & Auto-Copy to Clipboard for Photoshop/Canva)"
-                    disabled={!videoUrl}
-                  >
-                    <Camera size={12} style={{ color: '#38bdf8' }} />
-                    <span>ថតប្លង់ (Capture)</span>
-                  </button>
-
                   {/* Picture-in-Picture Button */}
                   <button
                     onClick={handleTogglePiP}
@@ -3535,265 +4480,1048 @@ export default function App() {
               </div>
             </div>
 
-            {/* Workspace Tools Section (Clean, Compact, Zero Scroll) */}
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '6px', flexShrink: 0 }}>
-              <div
-                style={{
-                  fontSize: '11px',
-                  fontWeight: 600,
-                  color: 'var(--text-bright)',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'space-between'
-                }}
-              >
-                <div style={{ display: 'flex', alignItems: 'center', gap: '5px' }}>
-                  <FolderOpen size={13} style={{ color: 'var(--accent-text)' }} />
-                  <span>Workspace Tools</span>
-                </div>
-                {storageUsage.total_mb > 0 && (
-                  <button
-                    onClick={() => handlePurgeStorage(false)}
-                    style={{
-                      background: 'none',
-                      border: 'none',
-                      color: '#38bdf8',
-                      fontSize: '10px',
-                      cursor: 'pointer',
-                      display: 'flex',
-                      alignItems: 'center',
-                      gap: '3px',
-                      padding: 0
-                    }}
-                    title="Purge temporary files from server to free disk space"
-                  >
-                    <Trash2 size={10} />
-                    <span>Purge ({storageUsage.total_mb}MB)</span>
-                  </button>
-                )}
-              </div>
-
-              {/* 4-Column Buttons: Export SRT, Import SRT, Merge Files, Split Video */}
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: '6px' }}>
-                {/* 1. Export SRT */}
-                <button
-                  onClick={handleExportSRT}
-                  disabled={subtitles.length === 0}
-                  style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    gap: '4px',
-                    backgroundColor: 'var(--bg-hover)',
-                    border: '1px solid var(--border-light)',
-                    borderRadius: '8px',
-                    padding: '8px 4px',
-                    cursor: subtitles.length === 0 ? 'not-allowed' : 'pointer',
-                    opacity: subtitles.length === 0 ? 0.6 : 1,
-                    color: 'var(--text-primary)',
-                    fontSize: '11px',
-                    fontWeight: 500,
-                    transition: 'all 0.15s ease'
-                  }}
-                  title="Export SRT asking where to save"
-                >
-                  <Download size={13} style={{ color: '#06b6d4' }} />
-                  <span>Export SRT</span>
-                </button>
-
-                {/* 2. Import Subtitles (SRT) */}
-                <label
-                  style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    gap: '4px',
-                    backgroundColor: 'var(--bg-hover)',
-                    border: '1px solid var(--border-light)',
-                    borderRadius: '8px',
-                    padding: '8px 4px',
-                    cursor: 'pointer',
-                    fontSize: '11px',
-                    fontWeight: 500,
-                    transition: 'all 0.15s ease'
-                  }}
-                  title="Import .srt, .vtt, or .ass file"
-                >
-                  <input
-                    type="file"
-                    accept=".srt,.vtt,.ass"
-                    style={{ display: 'none' }}
-                    onChange={(e) => {
-                      if (e.target.files && e.target.files[0]) {
-                        handleSubtitleUpload(e.target.files[0]);
-                      }
-                    }}
-                  />
-                  <FileText size={13} style={{ color: '#f59e0b' }} />
-                  <span>Import SRT</span>
-                </label>
-
-                {/* 3. Merge Video Files */}
-                <button
-                  onClick={() => {
-                    setExportType('merge');
-                    setExportModalOpen(true);
-                  }}
-                  className="btn-secondary"
-                  style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    gap: '4px',
-                    padding: '8px 4px',
-                    fontSize: '11px',
-                    fontWeight: 600,
-                    cursor: 'pointer',
-                    transition: 'all 0.15s ease',
-                    color: '#38bdf8',
-                    borderColor: 'rgba(56, 189, 248, 0.35)',
-                    backgroundColor: 'rgba(56, 189, 248, 0.08)'
-                  }}
-                  title="Select and merge multiple video files into 1 video"
-                >
-                  <Layers size={13} style={{ color: '#38bdf8' }} />
-                  <span>Merge</span>
-                </button>
-
-                {/* 4. Split Video */}
-                <button
-                  onClick={() => {
-                    setExportType('split');
-                    setExportModalOpen(true);
-                  }}
-                  className="btn-secondary"
-                  style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    gap: '4px',
-                    padding: '8px 4px',
-                    fontSize: '11px',
-                    fontWeight: 600,
-                    cursor: 'pointer',
-                    transition: 'all 0.15s ease',
-                    color: '#c084fc',
-                    borderColor: 'rgba(168, 85, 247, 0.35)',
-                    backgroundColor: 'rgba(168, 85, 247, 0.08)'
-                  }}
-                  title="Split video into custom 30-minute parts"
-                >
-                  <Scissors size={13} style={{ color: '#c084fc' }} />
-                  <span>Split</span>
-                </button>
-              </div>
-            </div>
-
-            {/* Live Subtitle & Video Styling Quick Bar */}
+            {/* CapCut-Style Unified Studio Tools Panel */}
             <div
               style={{
                 backgroundColor: 'var(--bg-base)',
                 border: '1px solid var(--border-light)',
                 borderRadius: '8px',
-                padding: '8px 10px',
+                padding: '6px 8px',
                 display: 'flex',
                 flexDirection: 'column',
-                gap: '6px'
+                gap: '6px',
+                flexShrink: 0
               }}
             >
-              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-                <span style={{ fontSize: '11px', fontWeight: 600, color: 'var(--text-bright)', display: 'flex', alignItems: 'center', gap: '5px' }}>
-                  <Sliders size={12} style={{ color: '#f59e0b' }} /> Subtitle Styling
-                </span>
-                <span style={{ fontSize: '10px', color: '#10b981', fontWeight: 500 }}>
-                  ● Live Preview
-                </span>
-              </div>
-
-              {/* Style Presets */}
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '4px' }}>
+              {/* Studio Tabs Header */}
+              <div
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: '2px',
+                  backgroundColor: 'var(--bg-elevated)',
+                  padding: '2px',
+                  borderRadius: '6px',
+                  overflowX: 'auto'
+                }}
+              >
                 {[
-                  { id: 'modern_yellow', label: '⭐ Yellow' },
-                  { id: 'box_dark', label: '⬛ Box Dark' },
-                  { id: 'clean_white', label: '⚪ White' }
-                ].map((preset) => (
+                  { id: 'blur', label: '🔲 Blur Box', activeColor: '#f59e0b' },
+                  { id: 'watermark', label: '🏷️ Watermark', activeColor: '#38bdf8' },
+                  { id: 'mirror', label: '🪞 Mirror/Shield', activeColor: '#34d399' },
+                  { id: 'audio', label: '🔊 Audio/BGM', activeColor: '#a855f7' },
+                  { id: 'style', label: '🎨 Subtitles', activeColor: '#fbbf24' },
+                  { id: 'badge', label: '🎬 Ep Badge', activeColor: '#f43f5e' },
+                  { id: 'tools', label: '⚡ Tools/GPU', activeColor: '#06b6d4' }
+                ].map((t) => (
                   <button
-                    key={preset.id}
+                    key={t.id}
                     type="button"
-                    onClick={() => {
-                      const next = { ...subSettings, stylePreset: preset.id };
-                      setSubSettings(next);
-                      localStorage.setItem('mk_sub_settings', JSON.stringify(next));
-                    }}
+                    onClick={() => handleSelectStudioToolTab(t.id)}
                     style={{
-                      padding: '4px 2px',
+                      flex: '1 0 auto',
+                      padding: '3px 6px',
                       fontSize: '10px',
-                      fontWeight: subSettings.stylePreset === preset.id ? 600 : 400,
-                      borderRadius: '5px',
-                      border: `1px solid ${subSettings.stylePreset === preset.id ? '#f59e0b' : 'var(--border-color)'}`,
-                      backgroundColor: subSettings.stylePreset === preset.id ? 'rgba(245, 158, 11, 0.15)' : 'var(--bg-elevated)',
-                      color: subSettings.stylePreset === preset.id ? '#fbbf24' : 'var(--text-secondary)',
+                      fontWeight: studioToolTab === t.id ? 700 : 500,
+                      borderRadius: '4px',
+                      border: 'none',
+                      backgroundColor: studioToolTab === t.id ? 'var(--bg-base)' : 'transparent',
+                      color: studioToolTab === t.id ? t.activeColor : 'var(--text-muted)',
+                      boxShadow: studioToolTab === t.id ? '0 1px 4px rgba(0,0,0,0.4)' : 'none',
                       cursor: 'pointer',
-                      textAlign: 'center',
+                      whiteSpace: 'nowrap',
                       transition: 'all 0.15s ease'
                     }}
                   >
-                    {preset.label}
+                    {t.label}
                   </button>
                 ))}
               </div>
 
-              {/* Font Size & Censorship Blur */}
-              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', paddingTop: '2px' }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flex: 1 }}>
-                  <span style={{ fontSize: '10px', color: 'var(--text-muted)', whiteSpace: 'nowrap' }}>Size:</span>
-                  <input
-                    type="range"
-                    min="16"
-                    max="48"
-                    step="2"
-                    value={subSettings.fontSize || 24}
-                    onChange={(e) => {
-                      const val = parseInt(e.target.value, 10);
-                      const next = { ...subSettings, fontSize: val };
-                      setSubSettings(next);
-                      localStorage.setItem('mk_sub_settings', JSON.stringify(next));
-                    }}
-                    style={{ flex: 1, accentColor: '#f59e0b', height: '4px', cursor: 'pointer' }}
-                  />
-                  <span style={{ fontSize: '10px', fontWeight: 600, color: '#f59e0b', minWidth: '28px' }}>
-                    {subSettings.fontSize || 24}px
-                  </span>
-                </div>
+              {/* Hidden File Input for Custom Watermark Logo */}
+              <input
+                type="file"
+                ref={logoFileInputRef}
+                accept="image/*"
+                style={{ display: 'none' }}
+                onChange={(e) => {
+                  if (e.target.files && e.target.files[0]) {
+                    handleLogoUpload(e.target.files[0]);
+                  }
+                }}
+              />
 
-                {/* Quick Blur Toggle */}
-                <button
-                  type="button"
-                  onClick={() => {
-                    const next = { ...subSettings, enableDelogo: !subSettings.enableDelogo };
-                    setSubSettings(next);
-                    localStorage.setItem('mk_sub_settings', JSON.stringify(next));
-                  }}
-                  style={{
-                    padding: '3px 7px',
-                    fontSize: '10px',
-                    fontWeight: 600,
-                    borderRadius: '5px',
-                    border: `1px solid ${subSettings.enableDelogo ? 'rgba(245, 158, 11, 0.45)' : 'var(--border-color)'}`,
-                    backgroundColor: subSettings.enableDelogo ? 'rgba(245, 158, 11, 0.15)' : 'var(--bg-elevated)',
-                    color: subSettings.enableDelogo ? '#f59e0b' : 'var(--text-muted)',
-                    cursor: 'pointer',
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: '4px',
-                    transition: 'all 0.15s ease'
-                  }}
-                  title="Censor original hardcoded foreign subtitles with a blur box"
-                >
-                  <EyeOff size={11} />
-                  <span>Blur {subSettings.enableDelogo ? 'ON' : 'OFF'}</span>
-                </button>
-              </div>
+              {/* Tab 1: 🔲 Blur Box / Delogo Mask */}
+              {studioToolTab === 'blur' && (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '6px', fontSize: '11px' }}>
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                      <span style={{ fontWeight: 600, color: 'var(--text-bright)' }}>Delogo Blur Mask:</span>
+                      <button
+                        type="button"
+                        onClick={() => handleUpdateSubSettings({ enableDelogo: !subSettings.enableDelogo })}
+                        style={{
+                          padding: '2px 8px',
+                          borderRadius: '4px',
+                          fontSize: '10px',
+                          fontWeight: 700,
+                          cursor: 'pointer',
+                          border: `1px solid ${subSettings.enableDelogo ? '#10b981' : 'var(--border-color)'}`,
+                          backgroundColor: subSettings.enableDelogo ? 'rgba(16, 185, 129, 0.2)' : 'var(--bg-elevated)',
+                          color: subSettings.enableDelogo ? '#34d399' : 'var(--text-muted)'
+                        }}
+                      >
+                        {subSettings.enableDelogo ? '● ON (Active)' : '○ OFF'}
+                      </button>
+                    </div>
+                    <span style={{ fontSize: '9px', color: '#f59e0b' }}>Drag & resize on player above ↗</span>
+                  </div>
+
+                  {subSettings.enableDelogo && (
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: '5px' }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
+                        <span style={{ fontSize: '9px', color: 'var(--text-muted)', minWidth: '40px' }}>Mode:</span>
+                        {[
+                          { id: 'blur', label: '🌫️ Blur' },
+                          { id: 'pixelate', label: '🔲 Pixel' },
+                          { id: 'black_bar', label: '⬛ Cinema Bar' }
+                        ].map((m) => (
+                          <button
+                            key={m.id}
+                            type="button"
+                            onClick={() => handleUpdateSubSettings({ delogoMode: m.id })}
+                            style={{
+                              flex: 1,
+                              padding: '2px 4px',
+                              fontSize: '9px',
+                              fontWeight: 600,
+                              borderRadius: '4px',
+                              cursor: 'pointer',
+                              border: `1px solid ${subSettings.delogoMode === m.id ? '#f59e0b' : 'var(--border-color)'}`,
+                              backgroundColor: subSettings.delogoMode === m.id ? 'rgba(245, 158, 11, 0.15)' : 'var(--bg-elevated)',
+                              color: subSettings.delogoMode === m.id ? '#fbbf24' : 'var(--text-muted)'
+                            }}
+                          >
+                            {m.label}
+                          </button>
+                        ))}
+                      </div>
+
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
+                        <span style={{ fontSize: '9px', color: 'var(--text-muted)', minWidth: '40px' }}>Shape:</span>
+                        {[
+                          { id: 'rectangle', label: '▭ Rectangle' },
+                          { id: 'pill', label: '💊 Pill' }
+                        ].map((sh) => (
+                          <button
+                            key={sh.id}
+                            type="button"
+                            onClick={() => handleUpdateSubSettings({ delogoShape: sh.id })}
+                            style={{
+                              flex: 1,
+                              padding: '2px 4px',
+                              fontSize: '9px',
+                              fontWeight: 600,
+                              borderRadius: '4px',
+                              cursor: 'pointer',
+                              border: `1px solid ${subSettings.delogoShape === sh.id ? '#f59e0b' : 'var(--border-color)'}`,
+                              backgroundColor: subSettings.delogoShape === sh.id ? 'rgba(245, 158, 11, 0.15)' : 'var(--bg-elevated)',
+                              color: subSettings.delogoShape === sh.id ? '#fbbf24' : 'var(--text-muted)'
+                            }}
+                          >
+                            {sh.label}
+                          </button>
+                        ))}
+                      </div>
+
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
+                        <span style={{ fontSize: '9px', color: 'var(--text-muted)', minWidth: '40px' }}>Area:</span>
+                        {[
+                          { label: 'Bottom', x: 0, y: 86, w: 100, h: 14 },
+                          { label: 'Top Banner', x: 0, y: 0, w: 100, h: 14 },
+                          { label: 'Top-Right', x: 76, y: 0, w: 24, h: 13 },
+                          { label: 'Top-Left', x: 0, y: 0, w: 24, h: 13 }
+                        ].map((preset, idx) => (
+                          <button
+                            key={idx}
+                            type="button"
+                            onClick={() => handleUpdateSubSettings({
+                              delogoXPct: preset.x,
+                              delogoYPct: preset.y,
+                              delogoWPct: preset.w,
+                              delogoHeightPct: preset.h
+                            })}
+                            style={{
+                              flex: 1,
+                              padding: '2px 3px',
+                              fontSize: '8px',
+                              fontWeight: 500,
+                              borderRadius: '4px',
+                              border: '1px solid var(--border-color)',
+                              backgroundColor: 'var(--bg-elevated)',
+                              color: '#38bdf8',
+                              cursor: 'pointer'
+                            }}
+                          >
+                            {preset.label}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* Tab 2: 🏷️ Logo & Text Watermark */}
+              {studioToolTab === 'watermark' && (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '6px', fontSize: '11px' }}>
+                  {/* Brand Image Logo */}
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '4px', padding: '5px', borderRadius: '6px', backgroundColor: 'var(--bg-base)', border: '1px solid var(--border-light)' }}>
+                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                        <span style={{ fontWeight: 600, color: 'var(--text-bright)' }}>Brand Logo:</span>
+                        <button
+                          type="button"
+                          onClick={() => handleUpdateSubSettings({ addLogoWatermark: !subSettings.addLogoWatermark })}
+                          style={{
+                            padding: '2px 8px',
+                            borderRadius: '4px',
+                            fontSize: '10px',
+                            fontWeight: 700,
+                            cursor: 'pointer',
+                            border: `1px solid ${subSettings.addLogoWatermark ? '#38bdf8' : 'var(--border-color)'}`,
+                            backgroundColor: subSettings.addLogoWatermark ? 'rgba(56, 189, 248, 0.2)' : 'var(--bg-elevated)',
+                            color: subSettings.addLogoWatermark ? '#38bdf8' : 'var(--text-muted)'
+                          }}
+                        >
+                          {subSettings.addLogoWatermark ? '● ON' : '○ OFF'}
+                        </button>
+                      </div>
+
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
+                        <button
+                          type="button"
+                          onClick={() => logoFileInputRef.current?.click()}
+                          style={{
+                            padding: '2px 6px',
+                            borderRadius: '4px',
+                            fontSize: '9px',
+                            fontWeight: 600,
+                            cursor: 'pointer',
+                            border: '1px solid rgba(56, 189, 248, 0.4)',
+                            backgroundColor: 'rgba(56, 189, 248, 0.1)',
+                            color: '#38bdf8'
+                          }}
+                          title="Upload custom PNG/JPG logo"
+                        >
+                          📁 {subSettings.watermarkCustomPath ? 'Change Logo' : 'Upload Logo'}
+                        </button>
+                        {subSettings.watermarkCustomPath && (
+                          <button
+                            type="button"
+                            onClick={() => handleUpdateSubSettings({ watermarkCustomPath: null, watermarkCustomUrl: null })}
+                            style={{
+                              padding: '2px 5px',
+                              borderRadius: '4px',
+                              fontSize: '9px',
+                              border: '1px solid var(--border-color)',
+                              backgroundColor: 'var(--bg-elevated)',
+                              color: 'var(--text-muted)',
+                              cursor: 'pointer'
+                            }}
+                            title="Reset to default MK logo"
+                          >
+                            Reset
+                          </button>
+                        )}
+                      </div>
+                    </div>
+
+                    {subSettings.addLogoWatermark && (
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
+                          <span style={{ fontSize: '9px', color: 'var(--text-muted)', minWidth: '45px' }}>Position:</span>
+                          {[
+                            { id: 'top_left', label: '↖ TL' },
+                            { id: 'top_right', label: '↗ TR' },
+                            { id: 'bottom_left', label: '↙ BL' },
+                            { id: 'bottom_right', label: '↘ BR' }
+                          ].map((p) => (
+                            <button
+                              key={p.id}
+                              type="button"
+                              onClick={() => handleUpdateSubSettings({ watermarkPosition: p.id })}
+                              style={{
+                                flex: 1,
+                                padding: '2px 3px',
+                                fontSize: '8px',
+                                fontWeight: 600,
+                                borderRadius: '4px',
+                                cursor: 'pointer',
+                                border: `1px solid ${subSettings.watermarkPosition === p.id ? '#38bdf8' : 'var(--border-color)'}`,
+                                backgroundColor: subSettings.watermarkPosition === p.id ? 'rgba(56, 189, 248, 0.2)' : 'var(--bg-elevated)',
+                                color: subSettings.watermarkPosition === p.id ? '#38bdf8' : 'var(--text-muted)'
+                              }}
+                            >
+                              {p.label}
+                            </button>
+                          ))}
+                        </div>
+
+                        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '6px' }}>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
+                            <span style={{ fontSize: '9px', color: 'var(--text-muted)', minWidth: '30px' }}>Size:</span>
+                            <input
+                              type="range"
+                              min="40"
+                              max="180"
+                              step="5"
+                              value={subSettings.watermarkSize || 90}
+                              onChange={(e) => handleUpdateSubSettings({ watermarkSize: parseInt(e.target.value, 10) })}
+                              style={{ flex: 1, height: '3px', accentColor: '#38bdf8' }}
+                            />
+                            <span style={{ fontSize: '8px', color: '#38bdf8', minWidth: '24px' }}>
+                              {subSettings.watermarkSize || 90}px
+                            </span>
+                          </div>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
+                            <span style={{ fontSize: '9px', color: 'var(--text-muted)', minWidth: '38px' }}>Opacity:</span>
+                            <input
+                              type="range"
+                              min="20"
+                              max="100"
+                              step="5"
+                              value={subSettings.watermarkOpacity || 85}
+                              onChange={(e) => handleUpdateSubSettings({ watermarkOpacity: parseInt(e.target.value, 10) })}
+                              style={{ flex: 1, height: '3px', accentColor: '#38bdf8' }}
+                            />
+                            <span style={{ fontSize: '8px', color: '#38bdf8', minWidth: '24px' }}>
+                              {subSettings.watermarkOpacity || 85}%
+                            </span>
+                          </div>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Text Watermark & Channel Handle */}
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '4px', padding: '5px', borderRadius: '6px', backgroundColor: 'var(--bg-base)', border: '1px solid var(--border-light)' }}>
+                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                        <span style={{ fontWeight: 600, color: 'var(--text-bright)' }}>Text Watermark:</span>
+                        <button
+                          type="button"
+                          onClick={() => handleUpdateSubSettings({ enableTextWatermark: !subSettings.enableTextWatermark })}
+                          style={{
+                            padding: '2px 8px',
+                            borderRadius: '4px',
+                            fontSize: '10px',
+                            fontWeight: 700,
+                            cursor: 'pointer',
+                            border: `1px solid ${subSettings.enableTextWatermark ? '#38bdf8' : 'var(--border-color)'}`,
+                            backgroundColor: subSettings.enableTextWatermark ? 'rgba(56, 189, 248, 0.2)' : 'var(--bg-elevated)',
+                            color: subSettings.enableTextWatermark ? '#38bdf8' : 'var(--text-muted)'
+                          }}
+                        >
+                          {subSettings.enableTextWatermark ? '● ON' : '○ OFF'}
+                        </button>
+                      </div>
+
+                      {subSettings.enableTextWatermark && (
+                        <label style={{ display: 'flex', alignItems: 'center', gap: '3px', fontSize: '9px', color: subSettings.textWatermarkAutoMove ? '#34d399' : 'var(--text-muted)', cursor: 'pointer' }}>
+                          <input
+                            type="checkbox"
+                            checked={Boolean(subSettings.textWatermarkAutoMove)}
+                            onChange={(e) => handleUpdateSubSettings({ textWatermarkAutoMove: e.target.checked })}
+                            style={{ accentColor: '#34d399', width: '10px', height: '10px' }}
+                          />
+                          <span>Anti-Theft Move</span>
+                        </label>
+                      )}
+                    </div>
+
+                    {subSettings.enableTextWatermark && (
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
+                          <input
+                            type="text"
+                            placeholder="@ChannelHandle or Watermark"
+                            value={subSettings.textWatermarkContent || ''}
+                            onChange={(e) => handleUpdateSubSettings({ textWatermarkContent: e.target.value })}
+                            style={{
+                              flex: 1,
+                              padding: '2px 6px',
+                              fontSize: '10px',
+                              borderRadius: '4px',
+                              border: '1px solid var(--border-color)',
+                              backgroundColor: 'var(--bg-elevated)',
+                              color: 'var(--text-primary)'
+                            }}
+                          />
+                          {[
+                            { id: 'top_left', label: '↖ TL' },
+                            { id: 'top_right', label: '↗ TR' },
+                            { id: 'bottom_left', label: '↙ BL' },
+                            { id: 'bottom_right', label: '↘ BR' }
+                          ].map((p) => (
+                            <button
+                              key={p.id}
+                              type="button"
+                              onClick={() => handleUpdateSubSettings({ textWatermarkPosition: p.id })}
+                              style={{
+                                padding: '2px 4px',
+                                fontSize: '8px',
+                                fontWeight: 600,
+                                borderRadius: '4px',
+                                cursor: 'pointer',
+                                border: `1px solid ${subSettings.textWatermarkPosition === p.id ? '#38bdf8' : 'var(--border-color)'}`,
+                                backgroundColor: subSettings.textWatermarkPosition === p.id ? 'rgba(56, 189, 248, 0.2)' : 'var(--bg-elevated)',
+                                color: subSettings.textWatermarkPosition === p.id ? '#38bdf8' : 'var(--text-muted)'
+                              }}
+                            >
+                              {p.label}
+                            </button>
+                          ))}
+                        </div>
+
+                        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '6px' }}>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
+                            <span style={{ fontSize: '9px', color: 'var(--text-muted)', minWidth: '30px' }}>Size:</span>
+                            <input
+                              type="range"
+                              min="14"
+                              max="36"
+                              step="2"
+                              value={subSettings.textWatermarkSize || 22}
+                              onChange={(e) => handleUpdateSubSettings({ textWatermarkSize: parseInt(e.target.value, 10) })}
+                              style={{ flex: 1, height: '3px', accentColor: '#38bdf8' }}
+                            />
+                            <span style={{ fontSize: '8px', color: '#38bdf8', minWidth: '24px' }}>
+                              {subSettings.textWatermarkSize || 22}px
+                            </span>
+                          </div>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
+                            <span style={{ fontSize: '9px', color: 'var(--text-muted)', minWidth: '38px' }}>Opacity:</span>
+                            <input
+                              type="range"
+                              min="20"
+                              max="100"
+                              step="5"
+                              value={subSettings.textWatermarkOpacity || 80}
+                              onChange={(e) => handleUpdateSubSettings({ textWatermarkOpacity: parseInt(e.target.value, 10) })}
+                              style={{ flex: 1, height: '3px', accentColor: '#38bdf8' }}
+                            />
+                            <span style={{ fontSize: '8px', color: '#38bdf8', minWidth: '24px' }}>
+                              {subSettings.textWatermarkOpacity || 80}%
+                            </span>
+                          </div>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              )}
+
+              {/* Tab 3: 🪞 Mirror & Content-ID Shield */}
+              {studioToolTab === 'mirror' && (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '6px', fontSize: '11px' }}>
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                    <span style={{ fontWeight: 600, color: 'var(--text-bright)' }}>🛡️ Content-ID Shield:</span>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const next = !subSettings.antiCopyrightFlip;
+                          handleUpdateSubSettings({
+                            enableAntiCopyright: next || subSettings.antiCopyrightColor,
+                            antiCopyrightFlip: next
+                          });
+                        }}
+                        style={{
+                          padding: '2px 6px',
+                          borderRadius: '4px',
+                          fontSize: '9px',
+                          fontWeight: 700,
+                          cursor: 'pointer',
+                          border: `1px solid ${subSettings.antiCopyrightFlip ? '#34d399' : 'var(--border-color)'}`,
+                          backgroundColor: subSettings.antiCopyrightFlip ? 'rgba(16, 185, 129, 0.2)' : 'var(--bg-elevated)',
+                          color: subSettings.antiCopyrightFlip ? '#34d399' : 'var(--text-muted)'
+                        }}
+                      >
+                        {subSettings.antiCopyrightFlip ? '↔ Flip ON' : '↔ Flip OFF'}
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const next = !subSettings.antiCopyrightColor;
+                          handleUpdateSubSettings({
+                            enableAntiCopyright: next || subSettings.antiCopyrightFlip,
+                            antiCopyrightColor: next
+                          });
+                        }}
+                        style={{
+                          padding: '2px 6px',
+                          borderRadius: '4px',
+                          fontSize: '9px',
+                          fontWeight: 700,
+                          cursor: 'pointer',
+                          border: `1px solid ${subSettings.antiCopyrightColor ? '#34d399' : 'var(--border-color)'}`,
+                          backgroundColor: subSettings.antiCopyrightColor ? 'rgba(16, 185, 129, 0.2)' : 'var(--bg-elevated)',
+                          color: subSettings.antiCopyrightColor ? '#34d399' : 'var(--text-muted)'
+                        }}
+                      >
+                        {subSettings.antiCopyrightColor ? '🎨 Color Curve' : '🎨 Color OFF'}
+                      </button>
+                    </div>
+                  </div>
+
+                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '6px' }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
+                      <span style={{ fontSize: '9px', color: 'var(--text-muted)', minWidth: '35px' }}>Zoom:</span>
+                      <input
+                        type="range"
+                        min="100"
+                        max="108"
+                        step="1"
+                        value={Math.round((parseFloat(subSettings.antiCopyrightZoom) || 1.03) * 100)}
+                        onChange={(e) => handleUpdateSubSettings({
+                          enableAntiCopyright: true,
+                          antiCopyrightZoom: parseFloat(e.target.value) / 100
+                        })}
+                        style={{ flex: 1, height: '3px', accentColor: '#34d399' }}
+                      />
+                      <span style={{ fontSize: '9px', color: '#34d399', fontWeight: 600, minWidth: '30px' }}>
+                        {Math.round((parseFloat(subSettings.antiCopyrightZoom) || 1.03) * 100)}%
+                      </span>
+                    </div>
+
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
+                      <span style={{ fontSize: '9px', color: 'var(--text-muted)', minWidth: '35px' }}>Speed:</span>
+                      <input
+                        type="range"
+                        min="100"
+                        max="108"
+                        step="1"
+                        value={Math.round((parseFloat(subSettings.antiCopyrightSpeed) || 1.03) * 100)}
+                        onChange={(e) => handleUpdateSubSettings({
+                          enableAntiCopyright: true,
+                          antiCopyrightSpeed: parseFloat(e.target.value) / 100
+                        })}
+                        style={{ flex: 1, height: '3px', accentColor: '#34d399' }}
+                      />
+                      <span style={{ fontSize: '9px', color: '#34d399', fontWeight: 600, minWidth: '30px' }}>
+                        {((parseFloat(subSettings.antiCopyrightSpeed) || 1.03)).toFixed(2)}x
+                      </span>
+                    </div>
+                  </div>
+
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', paddingTop: '2px', borderTop: '1px solid var(--border-light)' }}>
+                    <button
+                      type="button"
+                      onClick={() => handleUpdateSubSettings({ flipVertical: !subSettings.flipVertical })}
+                      style={{
+                        padding: '2px 6px',
+                        borderRadius: '4px',
+                        fontSize: '9px',
+                        fontWeight: 600,
+                        cursor: 'pointer',
+                        border: `1px solid ${subSettings.flipVertical ? '#34d399' : 'var(--border-color)'}`,
+                        backgroundColor: subSettings.flipVertical ? 'rgba(16, 185, 129, 0.2)' : 'var(--bg-elevated)',
+                        color: subSettings.flipVertical ? '#34d399' : 'var(--text-muted)'
+                      }}
+                    >
+                      ↕ Vertical Flip
+                    </button>
+
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '3px' }}>
+                      <span style={{ fontSize: '9px', color: 'var(--text-muted)' }}>Rotate:</span>
+                      {[0, 90, 180, 270].map((deg) => (
+                        <button
+                          key={deg}
+                          type="button"
+                          onClick={() => handleUpdateSubSettings({ rotateAngle: deg })}
+                          style={{
+                            padding: '2px 4px',
+                            fontSize: '8px',
+                            fontWeight: 600,
+                            borderRadius: '3px',
+                            cursor: 'pointer',
+                            border: `1px solid ${subSettings.rotateAngle === deg ? '#34d399' : 'var(--border-color)'}`,
+                            backgroundColor: subSettings.rotateAngle === deg ? 'rgba(16, 185, 129, 0.2)' : 'var(--bg-elevated)',
+                            color: subSettings.rotateAngle === deg ? '#34d399' : 'var(--text-muted)'
+                          }}
+                        >
+                          {deg}°
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {/* Tab 4: 🔊 Audio & BGM Mixing */}
+              {studioToolTab === 'audio' && (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '6px', fontSize: '11px' }}>
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                      <span style={{ fontWeight: 600, color: 'var(--text-bright)' }}>Smart BGM Ducking:</span>
+                      <button
+                        type="button"
+                        onClick={() => handleUpdateSubSettings({ smartDucking: !subSettings.smartDucking })}
+                        style={{
+                          padding: '2px 8px',
+                          borderRadius: '4px',
+                          fontSize: '10px',
+                          fontWeight: 700,
+                          cursor: 'pointer',
+                          border: `1px solid ${subSettings.smartDucking !== false ? '#a855f7' : 'var(--border-color)'}`,
+                          backgroundColor: subSettings.smartDucking !== false ? 'rgba(168, 85, 247, 0.2)' : 'var(--bg-elevated)',
+                          color: subSettings.smartDucking !== false ? '#c084fc' : 'var(--text-muted)'
+                        }}
+                      >
+                        {subSettings.smartDucking !== false ? '● ON (Active)' : '○ OFF'}
+                      </button>
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() => handleUpdateSubSettings({ muteOriginalAudio: !subSettings.muteOriginalAudio })}
+                      style={{
+                        padding: '2px 6px',
+                        borderRadius: '4px',
+                        fontSize: '9px',
+                        fontWeight: 600,
+                        cursor: 'pointer',
+                        border: `1px solid ${subSettings.muteOriginalAudio ? '#ec4899' : 'var(--border-color)'}`,
+                        backgroundColor: subSettings.muteOriginalAudio ? 'rgba(236, 72, 153, 0.15)' : 'var(--bg-elevated)',
+                        color: subSettings.muteOriginalAudio ? '#f472b6' : 'var(--text-muted)'
+                      }}
+                      title="Mute original movie dialogue during dubbing"
+                    >
+                      {subSettings.muteOriginalAudio ? '🔇 Mute Original Voices' : '🔊 Keep Original'}
+                    </button>
+                  </div>
+
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                    <span style={{ fontSize: '9px', color: 'var(--text-muted)', minWidth: '65px' }}>Ducking Music:</span>
+                    <input
+                      type="range"
+                      min="10"
+                      max="50"
+                      step="5"
+                      value={subSettings.duckingVol || 25}
+                      onChange={(e) => handleUpdateSubSettings({ duckingVol: parseInt(e.target.value, 10) })}
+                      style={{ flex: 1, height: '3px', accentColor: '#a855f7' }}
+                    />
+                    <span style={{ fontSize: '9px', color: '#c084fc', fontWeight: 600, minWidth: '28px' }}>
+                      {subSettings.duckingVol || 25}%
+                    </span>
+                  </div>
+
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', paddingTop: '2px', borderTop: '1px solid var(--border-light)' }}>
+                    <label style={{ display: 'flex', alignItems: 'center', gap: '4px', fontSize: '9px', cursor: 'pointer', color: subSettings.bgmCrossfade !== false ? '#c084fc' : 'var(--text-muted)' }}>
+                      <input
+                        type="checkbox"
+                        checked={subSettings.bgmCrossfade !== false}
+                        onChange={(e) => handleUpdateSubSettings({ bgmCrossfade: e.target.checked })}
+                        style={{ accentColor: '#a855f7', width: '11px', height: '11px' }}
+                      />
+                      <span>BGM Auto-Crossfade</span>
+                    </label>
+
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '3px' }}>
+                        <span style={{ fontSize: '8px', color: 'var(--text-muted)' }}>Fade In:</span>
+                        <input
+                          type="number"
+                          min="0"
+                          max="5"
+                          step="0.5"
+                          value={subSettings.bgmFadeIn ?? 2.0}
+                          onChange={(e) => handleUpdateSubSettings({ bgmFadeIn: parseFloat(e.target.value) || 0 })}
+                          style={{ width: '38px', padding: '1px 3px', fontSize: '9px', borderRadius: '3px', border: '1px solid var(--border-color)', backgroundColor: 'var(--bg-elevated)', color: 'var(--text-primary)' }}
+                        />
+                        <span style={{ fontSize: '8px', color: 'var(--text-muted)' }}>s</span>
+                      </div>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '3px' }}>
+                        <span style={{ fontSize: '8px', color: 'var(--text-muted)' }}>Out:</span>
+                        <input
+                          type="number"
+                          min="0"
+                          max="5"
+                          step="0.5"
+                          value={subSettings.bgmFadeOut ?? 3.0}
+                          onChange={(e) => handleUpdateSubSettings({ bgmFadeOut: parseFloat(e.target.value) || 0 })}
+                          style={{ width: '38px', padding: '1px 3px', fontSize: '9px', borderRadius: '3px', border: '1px solid var(--border-color)', backgroundColor: 'var(--bg-elevated)', color: 'var(--text-primary)' }}
+                        />
+                        <span style={{ fontSize: '8px', color: 'var(--text-muted)' }}>s</span>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {/* Tab 5: 🎨 Subtitle Styling & Mode */}
+              {studioToolTab === 'style' && (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                  {/* Subtitle Mode Selector */}
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: '3px' }}>
+                    {[
+                      { id: 'khmer', label: '🇰🇭 Khmer' },
+                      { id: 'bilingual', label: '🌐 Bilingual' },
+                      { id: 'original', label: '🔤 Original' },
+                      { id: 'none', label: '🚫 Hide' }
+                    ].map((mode) => (
+                      <button
+                        key={mode.id}
+                        type="button"
+                        onClick={() => handleUpdateSubSettings({ subtitleMode: mode.id })}
+                        style={{
+                          padding: '2px 3px',
+                          fontSize: '9px',
+                          fontWeight: subSettings.subtitleMode === mode.id ? 700 : 400,
+                          borderRadius: '4px',
+                          border: `1px solid ${subSettings.subtitleMode === mode.id ? '#fbbf24' : 'var(--border-color)'}`,
+                          backgroundColor: subSettings.subtitleMode === mode.id ? 'rgba(251, 191, 36, 0.15)' : 'var(--bg-elevated)',
+                          color: subSettings.subtitleMode === mode.id ? '#fbbf24' : 'var(--text-secondary)',
+                          cursor: 'pointer',
+                          textAlign: 'center'
+                        }}
+                      >
+                        {mode.label}
+                      </button>
+                    ))}
+                  </div>
+
+                  {/* Style Presets */}
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(6, 1fr)', gap: '3px' }}>
+                    {[
+                      { id: 'modern_yellow', label: '⭐ Yellow' },
+                      { id: 'box_dark', label: '⬛ Box Dark' },
+                      { id: 'clean_white', label: '⚪ White' },
+                      { id: 'anime_bold', label: '⚡ Anime' },
+                      { id: 'cinema_gold', label: '🏆 Gold' },
+                      { id: 'horror_red', label: '🩸 Red' }
+                    ].map((preset) => (
+                      <button
+                        key={preset.id}
+                        type="button"
+                        onClick={() => handleUpdateSubSettings({ stylePreset: preset.id })}
+                        style={{
+                          padding: '3px 2px',
+                          fontSize: '9px',
+                          fontWeight: subSettings.stylePreset === preset.id ? 700 : 400,
+                          borderRadius: '4px',
+                          border: `1px solid ${subSettings.stylePreset === preset.id ? '#f59e0b' : 'var(--border-color)'}`,
+                          backgroundColor: subSettings.stylePreset === preset.id ? 'rgba(245, 158, 11, 0.15)' : 'var(--bg-elevated)',
+                          color: subSettings.stylePreset === preset.id ? '#fbbf24' : 'var(--text-secondary)',
+                          cursor: 'pointer',
+                          textAlign: 'center'
+                        }}
+                      >
+                        {preset.label}
+                      </button>
+                    ))}
+                  </div>
+
+                  {/* Size & Position Offset Sliders */}
+                  <div style={{ display: 'grid', gridTemplateColumns: '1.2fr 1fr', gap: '6px' }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
+                      <span style={{ fontSize: '9px', color: 'var(--text-muted)', minWidth: '28px' }}>Size:</span>
+                      <input
+                        type="range"
+                        min="16"
+                        max="48"
+                        step="2"
+                        value={subSettings.fontSize || 24}
+                        onChange={(e) => handleUpdateSubSettings({ fontSize: parseInt(e.target.value, 10) })}
+                        style={{ flex: 1, accentColor: '#f59e0b', height: '3px' }}
+                      />
+                      <span style={{ fontSize: '9px', fontWeight: 600, color: '#f59e0b', minWidth: '24px' }}>
+                        {subSettings.fontSize || 24}px
+                      </span>
+                    </div>
+
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
+                      <span style={{ fontSize: '9px', color: 'var(--text-muted)', minWidth: '34px' }}>Offset:</span>
+                      <input
+                        type="range"
+                        min="10"
+                        max="100"
+                        step="5"
+                        value={subSettings.verticalOffset || 55}
+                        onChange={(e) => handleUpdateSubSettings({ verticalOffset: parseInt(e.target.value, 10) })}
+                        style={{ flex: 1, accentColor: '#f59e0b', height: '3px' }}
+                      />
+                      <span style={{ fontSize: '9px', fontWeight: 600, color: '#f59e0b', minWidth: '24px' }}>
+                        {subSettings.verticalOffset || 55}px
+                      </span>
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {/* Tab 6: 🎬 Dynamic Episode Badge */}
+              {studioToolTab === 'badge' && (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '6px', fontSize: '11px' }}>
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                      <span style={{ fontWeight: 600, color: 'var(--text-bright)' }}>Episode Badge Overlay:</span>
+                      <button
+                        type="button"
+                        onClick={() => handleUpdateSubSettings({ enableEpisodeBadge: !subSettings.enableEpisodeBadge })}
+                        style={{
+                          padding: '2px 8px',
+                          borderRadius: '4px',
+                          fontSize: '10px',
+                          fontWeight: 700,
+                          cursor: 'pointer',
+                          border: `1px solid ${subSettings.enableEpisodeBadge ? '#f43f5e' : 'var(--border-color)'}`,
+                          backgroundColor: subSettings.enableEpisodeBadge ? 'rgba(244, 63, 94, 0.2)' : 'var(--bg-elevated)',
+                          color: subSettings.enableEpisodeBadge ? '#f43f5e' : 'var(--text-muted)'
+                        }}
+                      >
+                        {subSettings.enableEpisodeBadge ? '● ON (Active)' : '○ OFF'}
+                      </button>
+                    </div>
+
+                    {subSettings.enableEpisodeBadge && (
+                      <span style={{ fontSize: '9px', color: '#f43f5e', fontWeight: 600 }}>
+                        {subSettings.episodeBadgeText || 'ភាគទី'} {subSettings.episodeBadgeStart || 1}
+                      </span>
+                    )}
+                  </div>
+
+                  {subSettings.enableEpisodeBadge && (
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: '5px' }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                        <span style={{ fontSize: '9px', color: 'var(--text-muted)', minWidth: '35px' }}>Prefix:</span>
+                        <input
+                          type="text"
+                          value={subSettings.episodeBadgeText || 'ភាគទី'}
+                          onChange={(e) => handleUpdateSubSettings({ episodeBadgeText: e.target.value })}
+                          placeholder="ភាគទី / EP"
+                          style={{
+                            flex: 1,
+                            padding: '2px 6px',
+                            fontSize: '10px',
+                            borderRadius: '4px',
+                            border: '1px solid var(--border-color)',
+                            backgroundColor: 'var(--bg-elevated)',
+                            color: 'var(--text-primary)'
+                          }}
+                        />
+                        <span style={{ fontSize: '9px', color: 'var(--text-muted)', minWidth: '40px' }}>Start Ep:</span>
+                        <input
+                          type="number"
+                          min="1"
+                          value={subSettings.episodeBadgeStart || 1}
+                          onChange={(e) => handleUpdateSubSettings({ episodeBadgeStart: parseInt(e.target.value, 10) || 1 })}
+                          style={{
+                            width: '45px',
+                            padding: '2px 4px',
+                            fontSize: '10px',
+                            borderRadius: '4px',
+                            border: '1px solid var(--border-color)',
+                            backgroundColor: 'var(--bg-elevated)',
+                            color: 'var(--text-primary)'
+                          }}
+                        />
+                      </div>
+
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
+                        <span style={{ fontSize: '9px', color: 'var(--text-muted)', minWidth: '35px' }}>Style:</span>
+                        {[
+                          { id: 'modern_pill', label: '💊 Pill' },
+                          { id: 'cinema_red', label: '🎬 Red' },
+                          { id: 'gold_badge', label: '🏆 Gold' },
+                          { id: 'dark_box', label: '⬛ Dark' }
+                        ].map((st) => (
+                          <button
+                            key={st.id}
+                            type="button"
+                            onClick={() => handleUpdateSubSettings({ episodeBadgeStyle: st.id })}
+                            style={{
+                              flex: 1,
+                              padding: '2px 3px',
+                              fontSize: '8px',
+                              fontWeight: 600,
+                              borderRadius: '4px',
+                              cursor: 'pointer',
+                              border: `1px solid ${subSettings.episodeBadgeStyle === st.id ? '#f43f5e' : 'var(--border-color)'}`,
+                              backgroundColor: subSettings.episodeBadgeStyle === st.id ? 'rgba(244, 63, 94, 0.2)' : 'var(--bg-elevated)',
+                              color: subSettings.episodeBadgeStyle === st.id ? '#f43f5e' : 'var(--text-muted)'
+                            }}
+                          >
+                            {st.label}
+                          </button>
+                        ))}
+                      </div>
+
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
+                        <span style={{ fontSize: '9px', color: 'var(--text-muted)', minWidth: '35px' }}>Pos:</span>
+                        {[
+                          { id: 'top_left', label: '↖ TL' },
+                          { id: 'top_right', label: '↗ TR' },
+                          { id: 'top_center', label: '⬆ TC' },
+                          { id: 'bottom_left', label: '↙ BL' }
+                        ].map((p) => (
+                          <button
+                            key={p.id}
+                            type="button"
+                            onClick={() => handleUpdateSubSettings({ episodeBadgePosition: p.id })}
+                            style={{
+                              flex: 1,
+                              padding: '2px 3px',
+                              fontSize: '8px',
+                              fontWeight: 600,
+                              borderRadius: '4px',
+                              cursor: 'pointer',
+                              border: `1px solid ${subSettings.episodeBadgePosition === p.id ? '#f43f5e' : 'var(--border-color)'}`,
+                              backgroundColor: subSettings.episodeBadgePosition === p.id ? 'rgba(244, 63, 94, 0.2)' : 'var(--bg-elevated)',
+                              color: subSettings.episodeBadgePosition === p.id ? '#f43f5e' : 'var(--text-muted)'
+                            }}
+                          >
+                            {p.label}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* Tab 7: ⚡ Hardware Acceleration & Cut/Merge/SRT Tools */}
+              {studioToolTab === 'tools' && (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                  {/* GPU Encoding Engine Toggle */}
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '4px 6px', borderRadius: '5px', backgroundColor: 'var(--bg-base)', border: '1px solid var(--border-light)' }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                      <span style={{ fontSize: '10px', fontWeight: 600, color: 'var(--text-bright)' }}>Encoding Engine:</span>
+                      <button
+                        type="button"
+                        onClick={() => handleUpdateSubSettings({ useAmfGpu: !subSettings.useAmfGpu })}
+                        style={{
+                          padding: '2px 8px',
+                          borderRadius: '4px',
+                          fontSize: '9px',
+                          fontWeight: 700,
+                          cursor: 'pointer',
+                          border: `1px solid ${subSettings.useAmfGpu !== false ? '#10b981' : 'var(--border-color)'}`,
+                          backgroundColor: subSettings.useAmfGpu !== false ? 'rgba(16, 185, 129, 0.2)' : 'var(--bg-elevated)',
+                          color: subSettings.useAmfGpu !== false ? '#34d399' : 'var(--text-muted)'
+                        }}
+                      >
+                        {subSettings.useAmfGpu !== false ? '⚡ AMD AMF GPU (Ultra-Fast)' : '🖥️ CPU Software (libx264)'}
+                      </button>
+                    </div>
+                    <span style={{ fontSize: '8px', color: 'var(--text-muted)' }}>Hardware Accelerated</span>
+                  </div>
+
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: '4px' }}>
+                    <button
+                      onClick={handleExportSRT}
+                      disabled={subtitles.length === 0}
+                      style={{
+                        padding: '5px 2px',
+                        fontSize: '10px',
+                        fontWeight: 600,
+                        borderRadius: '5px',
+                        border: '1px solid var(--border-light)',
+                        backgroundColor: 'var(--bg-elevated)',
+                        color: 'var(--text-primary)',
+                        cursor: subtitles.length === 0 ? 'not-allowed' : 'pointer',
+                        display: 'flex',
+                        flexDirection: 'column',
+                        alignItems: 'center',
+                        gap: '2px'
+                      }}
+                    >
+                      <Download size={11} style={{ color: '#06b6d4' }} />
+                      <span>Export SRT</span>
+                    </button>
+
+                    <label
+                      style={{
+                        padding: '5px 2px',
+                        fontSize: '10px',
+                        fontWeight: 600,
+                        borderRadius: '5px',
+                        border: '1px solid var(--border-light)',
+                        backgroundColor: 'var(--bg-elevated)',
+                        color: 'var(--text-primary)',
+                        cursor: 'pointer',
+                        display: 'flex',
+                        flexDirection: 'column',
+                        alignItems: 'center',
+                        gap: '2px'
+                      }}
+                    >
+                      <input
+                        type="file"
+                        accept=".srt,.vtt,.ass"
+                        style={{ display: 'none' }}
+                        onChange={(e) => {
+                          if (e.target.files && e.target.files[0]) {
+                            handleSubtitleUpload(e.target.files[0]);
+                          }
+                        }}
+                      />
+                      <FileText size={11} style={{ color: '#f59e0b' }} />
+                      <span>Import SRT</span>
+                    </label>
+
+                    <button
+                      onClick={() => {
+                        setExportType('merge');
+                        setExportModalOpen(true);
+                      }}
+                      style={{
+                        padding: '5px 2px',
+                        fontSize: '10px',
+                        fontWeight: 600,
+                        borderRadius: '5px',
+                        border: '1px solid rgba(56, 189, 248, 0.35)',
+                        backgroundColor: 'rgba(56, 189, 248, 0.08)',
+                        color: '#38bdf8',
+                        cursor: 'pointer',
+                        display: 'flex',
+                        flexDirection: 'column',
+                        alignItems: 'center',
+                        gap: '2px'
+                      }}
+                    >
+                      <Layers size={11} style={{ color: '#38bdf8' }} />
+                      <span>Merge</span>
+                    </button>
+
+                    <button
+                      onClick={() => {
+                        setExportType('split');
+                        setExportModalOpen(true);
+                      }}
+                      style={{
+                        padding: '5px 2px',
+                        fontSize: '10px',
+                        fontWeight: 600,
+                        borderRadius: '5px',
+                        border: '1px solid rgba(168, 85, 247, 0.35)',
+                        backgroundColor: 'rgba(168, 85, 247, 0.08)',
+                        color: '#c084fc',
+                        cursor: 'pointer',
+                        display: 'flex',
+                        flexDirection: 'column',
+                        alignItems: 'center',
+                        gap: '2px'
+                      }}
+                    >
+                      <Scissors size={11} style={{ color: '#c084fc' }} />
+                      <span>Split</span>
+                    </button>
+                  </div>
+                </div>
+              )}
             </div>
 
             {/* Bottom Actions: One-Click Zero-Popup Render & Clear All Data */}
@@ -3835,33 +5563,33 @@ export default function App() {
                 </div>
               )}
 
-              {/* ONE-CLICK ZERO-POPUP RENDER BUTTON + ADVANCED MODAL BUTTON */}
-              <div style={{ display: 'flex', gap: '6px', width: '100%' }}>
+              {/* ONE-CLICK ZERO-POPUP RENDER BUTTON */}
+              <div style={{ width: '100%' }}>
                 <button
                   onClick={() => handleOneClickRender()}
                   disabled={isRendering || !videoUrl || subtitles.length === 0}
                   style={{
                     position: 'relative',
                     overflow: 'hidden',
-                    flex: 1,
-                    padding: '10px 12px',
-                    borderRadius: '8px',
+                    width: '100%',
+                    padding: '6px 10px',
+                    borderRadius: '6px',
                     border: 'none',
-                    fontSize: '12px',
-                    fontWeight: 600,
+                    fontSize: '11px',
+                    fontWeight: 700,
                     cursor: isRendering || !videoUrl || subtitles.length === 0 ? 'not-allowed' : 'pointer',
                     opacity: !videoUrl || subtitles.length === 0 ? 0.5 : 1,
                     display: 'flex',
                     alignItems: 'center',
                     justifyContent: 'center',
-                    gap: '6px',
+                    gap: '5px',
                     background: isRendering
                       ? '#1e3a8a'
                       : lastRenderedVideo
                         ? 'linear-gradient(135deg, #059669 0%, #10b981 100%)'
                         : 'linear-gradient(135deg, #ef4444 0%, #dc2626 100%)',
                     color: '#ffffff',
-                    boxShadow: isRendering ? 'none' : '0 4px 12px rgba(239, 68, 68, 0.3)',
+                    boxShadow: isRendering ? 'none' : '0 2px 8px rgba(239, 68, 68, 0.3)',
                     transition: 'all 0.15s ease'
                   }}
                   title="Render video directly with AMD AMF GPU encoding and prompt for save location"
@@ -3881,48 +5609,24 @@ export default function App() {
                       }}
                     />
                   )}
-                  <div style={{ position: 'relative', zIndex: 1, display: 'flex', alignItems: 'center', gap: '6px' }}>
+                  <div style={{ position: 'relative', zIndex: 1, display: 'flex', alignItems: 'center', gap: '5px' }}>
                     {isRendering ? (
                       <>
-                        <RefreshCw size={14} className="animate-spin" />
+                        <RefreshCw size={12} className="animate-spin" />
                         <span>Rendering AMF GPU ({renderProgress}%)...</span>
                       </>
                     ) : lastRenderedVideo ? (
                       <>
-                        <CheckCircle2 size={15} />
+                        <CheckCircle2 size={13} />
                         <span>Render Again (One-Click)</span>
                       </>
                     ) : (
                       <>
-                        <Flame size={15} />
+                        <Flame size={13} />
                         <span>One-Click Render Video</span>
                       </>
                     )}
                   </div>
-                </button>
-
-                <button
-                  onClick={() => {
-                    setExportType('burn');
-                    setExportModalOpen(true);
-                  }}
-                  disabled={isRendering || !videoUrl || subtitles.length === 0}
-                  style={{
-                    padding: '10px 10px',
-                    backgroundColor: 'var(--bg-tertiary)',
-                    border: '1px solid var(--border-color)',
-                    borderRadius: '8px',
-                    color: 'var(--text-muted)',
-                    cursor: isRendering || !videoUrl || subtitles.length === 0 ? 'not-allowed' : 'pointer',
-                    opacity: !videoUrl || subtitles.length === 0 ? 0.5 : 1,
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    transition: 'all 0.15s ease'
-                  }}
-                  title="Advanced Render Settings (Subtitles style, Audio mixing, AMF GPU)"
-                >
-                  <Sliders size={15} />
                 </button>
               </div>
 
@@ -4030,6 +5734,12 @@ export default function App() {
               setAiModalOpen(true);
             }}
             isTranslating={isTranslating}
+            onDubFitClick={handleDubFitPolish}
+            isDubFitting={isDubFitting}
+            castMembers={castMembers}
+            onOpenCastModal={() => setIsCastModalOpen(true)}
+            onAutoSpeedFit={handleAutoSpeedFit}
+            isSpeedFitting={isSpeedFitting}
             onGenerateAudioClick={(mode, engine) => handleGenerateSelectedAudio(mode, engine)}
             isGeneratingAudio={isGeneratingAudio}
             ttsEngine={ttsEngine}
@@ -4041,6 +5751,7 @@ export default function App() {
             }}
             hasVideoLoaded={Boolean(videoUrl)}
             onAutoFixOverlaps={handleAutoFixAudioOverlaps}
+            onResetAudioAlignment={handleResetAudioAlignment}
             onMergeSelected={handleMergeSelectedSubtitles}
             onAutoMergeSameSpeaker={handleAutoMergeBySpeaker}
           />
@@ -4069,11 +5780,23 @@ export default function App() {
         isRemovingVocals={isRemovingVocals}
         hasCleanBgm={Boolean(cleanBgmUrl)}
         cleanBgmFilename={cleanBgmFilename}
+        cleanBgmTitle={cleanBgmTitle}
+        onUploadCustomBgm={handleUploadCustomBgm}
+        onRemoveBgm={handleRemoveBgm}
+        isUploadingBgm={isUploadingBgm}
         onToggleCleanBgm={handleToggleCleanBgm}
         cleanBgmEnabled={cleanBgmEnabled}
         bgmVolume={cleanBgmVolume}
         onBgmVolumeChange={handleCleanBgmVolumeChange}
         hasVideoLoaded={Boolean(videoUrl)}
+        onAutoFixOverlaps={handleAutoFixAudioOverlaps}
+        onResetAudioAlignment={handleResetAudioAlignment}
+        castMembers={castMembers}
+        onOpenCastModal={() => setIsCastModalOpen(true)}
+        onAutoSpeedFit={handleAutoSpeedFit}
+        isSpeedFitting={isSpeedFitting}
+        onTranscribeRange={handleTranscribeTimelineRange}
+        onAddSubtitleAtRange={handleAddSubtitleAtRange}
       />
 
       {/* Very Bottom Status Bar */}
@@ -4180,6 +5903,16 @@ export default function App() {
       <ShortcutsModal
         isOpen={shortcutsModalOpen}
         onClose={() => setShortcutsModalOpen(false)}
+      />
+
+      <CastManagerModal
+        isOpen={isCastModalOpen}
+        onClose={() => setIsCastModalOpen(false)}
+        castMembers={castMembers}
+        onSaveCast={handleSaveCast}
+        subtitles={subtitles}
+        selectedIds={selectedIds}
+        onAssignCastToItems={handleAssignCastToItems}
       />
     </div>
   );

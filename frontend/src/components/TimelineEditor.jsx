@@ -1,4 +1,4 @@
-import React, { useRef, useState, useEffect, useCallback } from 'react';
+import React, { useRef, useState, useEffect, useCallback, useMemo } from 'react';
 import {
   Sparkles,
   AudioWaveform,
@@ -6,6 +6,7 @@ import {
   Volume2,
   VolumeX,
   Loader2,
+  Mic,
   MicOff,
   Music,
   CheckCircle2,
@@ -14,9 +15,16 @@ import {
   ZoomIn,
   ZoomOut,
   Maximize2,
-  Languages
+  Languages,
+  Clock,
+  Upload,
+  Plus,
+  FileAudio,
+  Crosshair,
+  X
 } from 'lucide-react';
 import { formatTime } from '../utils/time_formatter';
+import { computeAudioOverlaps } from '../utils/audio_aligner';
 
 export default function TimelineEditor({
   subtitles,
@@ -36,20 +44,50 @@ export default function TimelineEditor({
   isRemovingVocals,
   hasCleanBgm,
   cleanBgmFilename,
+  cleanBgmTitle,
+  onUploadCustomBgm,
+  onRemoveBgm,
+  isUploadingBgm = false,
   onToggleCleanBgm,
   cleanBgmEnabled,
   bgmVolume,
   onBgmVolumeChange,
-  hasVideoLoaded
+  hasVideoLoaded,
+  onAutoFixOverlaps,
+  onResetAudioAlignment,
+  castMembers = [],
+  onOpenCastModal,
+  onAutoSpeedFit,
+  isSpeedFitting = false,
+  onTranscribeRange,
+  onAddSubtitleAtRange
 }) {
   const [zoom, setZoom] = useState(100);
   const [isMutedA1, setIsMutedA1] = useState(false);
   const containerRef = useRef(null);
   const timelineRef = useRef(null);
+  const bgmFileInputRef = useRef(null);
   const [resizingItem, setResizingItem] = useState(null);
+  const [draggingAudioItem, setDraggingAudioItem] = useState(null);
   const [isScrubbing, setIsScrubbing] = useState(false);
   const [followPlayhead, setFollowPlayhead] = useState(true);
   const [isLooping, setIsLooping] = useState(false);
+
+  // 🎯 Range Selection for STT and Trimming
+  const [timelineRange, setTimelineRange] = useState(null); // { start: float, end: float }
+  const [isSelectingRange, setIsSelectingRange] = useState(false);
+  const [rangeAnchor, setRangeAnchor] = useState(null);
+  const [rangeModeActive, setRangeModeActive] = useState(false);
+  const [resizingRangeEdge, setResizingRangeEdge] = useState(null); // 'start' | 'end' | null
+
+  // Compute audio speech collisions / overlaps
+  const { overlapMap, totalOverlaps } = useMemo(() => {
+    return computeAudioOverlaps(subtitles);
+  }, [subtitles]);
+
+  const exceededCount = useMemo(() => {
+    return subtitles.filter((s) => s.audio_url && s.is_duration_exceeded).length;
+  }, [subtitles]);
 
   const duration = Math.max(totalDuration || 45.10, 10);
 
@@ -84,9 +122,20 @@ export default function TimelineEditor({
     [duration]
   );
 
-  // MouseDown starts continuous scrubbing on timeline or playhead
+  // MouseDown starts continuous scrubbing on timeline or playhead, or range selection with Shift / Range Mode
   const handleTimelineMouseDown = (e) => {
-    if (e.target.closest('button') || e.target.closest('.resize-handle')) return;
+    if (e.target.closest('button') || e.target.closest('.resize-handle') || e.target.closest('.range-handle')) return;
+    
+    // If Shift key is held OR Range Selection Mode is active:
+    if (e.shiftKey || rangeModeActive) {
+      e.preventDefault();
+      const clickedTime = calculateTimeFromX(e.clientX);
+      setIsSelectingRange(true);
+      setRangeAnchor(clickedTime);
+      setTimelineRange({ start: clickedTime, end: clickedTime });
+      return;
+    }
+
     setIsScrubbing(true);
     const targetTime = calculateTimeFromX(e.clientX);
     onSeekTime(targetTime);
@@ -104,10 +153,30 @@ export default function TimelineEditor({
     });
   };
 
-  // Continuous scrubbing & subtitle trimming event listeners
+  // Continuous scrubbing, subtitle trimming & audio sliding event listeners
   useEffect(() => {
     const handleGlobalMouseMove = (e) => {
-      if (isScrubbing) {
+      if (isSelectingRange && rangeAnchor !== null) {
+        const currTime = calculateTimeFromX(e.clientX);
+        const s = Math.min(rangeAnchor, currTime);
+        const eTime = Math.max(rangeAnchor, currTime);
+        setTimelineRange({
+          start: parseFloat(s.toFixed(2)),
+          end: parseFloat(eTime.toFixed(2))
+        });
+      } else if (resizingRangeEdge) {
+        const currTime = calculateTimeFromX(e.clientX);
+        setTimelineRange((prev) => {
+          if (!prev) return null;
+          if (resizingRangeEdge === 'start') {
+            const nextStart = Math.min(prev.end - 0.2, Math.max(0, currTime));
+            return { start: parseFloat(nextStart.toFixed(2)), end: prev.end };
+          } else {
+            const nextEnd = Math.max(prev.start + 0.2, Math.min(duration, currTime));
+            return { start: prev.start, end: parseFloat(nextEnd.toFixed(2)) };
+          }
+        });
+      } else if (isScrubbing) {
         const targetTime = calculateTimeFromX(e.clientX);
         onSeekTime(targetTime);
       } else if (resizingItem && timelineRef.current) {
@@ -123,15 +192,39 @@ export default function TimelineEditor({
             onUpdateSubtitle(resizingItem.id, { end_time: parseFloat(newEnd.toFixed(2)) });
           }
         }
+      } else if (draggingAudioItem && timelineRef.current) {
+        const rect = timelineRef.current.getBoundingClientRect();
+        const deltaSec = ((e.clientX - draggingAudioItem.startX) / rect.width) * duration;
+        const targetSub = subtitles.find((s) => s.id === draggingAudioItem.id);
+        if (targetSub) {
+          const dur = targetSub.audio_duration || Math.max(0.5, targetSub.end_time - targetSub.start_time);
+          const newStart = Math.max(0, parseFloat((draggingAudioItem.origAudioStart + deltaSec).toFixed(2)));
+          const newEnd = parseFloat((newStart + dur).toFixed(2));
+          onUpdateSubtitle(draggingAudioItem.id, {
+            audio_start: newStart,
+            audio_end: newEnd
+          });
+        }
       }
     };
 
     const handleGlobalMouseUp = () => {
+      if (isSelectingRange) {
+        setIsSelectingRange(false);
+        setTimelineRange((prev) => {
+          if (prev && prev.end - prev.start < 0.25) {
+            return null;
+          }
+          return prev;
+        });
+      }
+      if (resizingRangeEdge) setResizingRangeEdge(null);
       if (isScrubbing) setIsScrubbing(false);
       if (resizingItem) setResizingItem(null);
+      if (draggingAudioItem) setDraggingAudioItem(null);
     };
 
-    if (isScrubbing || resizingItem) {
+    if (isScrubbing || resizingItem || draggingAudioItem || isSelectingRange || resizingRangeEdge) {
       window.addEventListener('mousemove', handleGlobalMouseMove);
       window.addEventListener('mouseup', handleGlobalMouseUp);
     }
@@ -139,7 +232,19 @@ export default function TimelineEditor({
       window.removeEventListener('mousemove', handleGlobalMouseMove);
       window.removeEventListener('mouseup', handleGlobalMouseUp);
     };
-  }, [isScrubbing, resizingItem, subtitles, duration, calculateTimeFromX, onSeekTime, onUpdateSubtitle]);
+  }, [
+    isScrubbing,
+    resizingItem,
+    draggingAudioItem,
+    isSelectingRange,
+    rangeAnchor,
+    resizingRangeEdge,
+    subtitles,
+    duration,
+    calculateTimeFromX,
+    onSeekTime,
+    onUpdateSubtitle
+  ]);
 
   // Follow Playhead Auto-Scroll
   useEffect(() => {
@@ -232,6 +337,14 @@ export default function TimelineEditor({
     };
   }, [currentTime, duration, onSeekTime, selectedIds]);
 
+  const handleBgmFileSelect = (e) => {
+    const file = e.target.files && e.target.files[0];
+    if (file && onUploadCustomBgm) {
+      onUploadCustomBgm(file);
+    }
+    if (e.target) e.target.value = '';
+  };
+
   const selectedCount = selectedIds.length;
 
   return (
@@ -246,6 +359,14 @@ export default function TimelineEditor({
         flexShrink: 0
       }}
     >
+      {/* Hidden File Input for Custom Background Music */}
+      <input
+        type="file"
+        ref={bgmFileInputRef}
+        accept="audio/*,.mp3,.wav,.m4a,.aac,.flac,.ogg"
+        style={{ display: 'none' }}
+        onChange={handleBgmFileSelect}
+      />
       {/* Top Timeline Bar Controls */}
       <div
         style={{
@@ -367,6 +488,123 @@ export default function TimelineEditor({
             </button>
           )}
 
+          {/* 🎯 Range STT Mode Toggle Button */}
+          <button
+            type="button"
+            onClick={() => setRangeModeActive(!rangeModeActive)}
+            style={{
+              padding: '3px 8px',
+              borderRadius: '4px',
+              border: rangeModeActive ? '1px solid #38bdf8' : '1px solid var(--border-light)',
+              backgroundColor: rangeModeActive ? 'rgba(56, 189, 248, 0.2)' : 'var(--bg-base)',
+              color: rangeModeActive ? '#38bdf8' : 'var(--text-muted)',
+              cursor: 'pointer',
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: '4px',
+              fontSize: '11px',
+              fontWeight: 600,
+              boxShadow: rangeModeActive ? '0 0 8px rgba(56, 189, 248, 0.4)' : 'none',
+              transition: 'all 0.15s ease'
+            }}
+            title="🎯 Select Timeline Range for STT: Click and drag across any timeline region (or hold Shift + Drag anytime) to transcribe missing speech with Whisper"
+          >
+            <Crosshair size={12} style={{ color: rangeModeActive ? '#38bdf8' : 'inherit' }} />
+            <span>Range STT</span>
+          </button>
+
+          {/* Quick Active Range Pill in Header */}
+          {timelineRange && timelineRange.end > timelineRange.start && (
+            <div
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '4px',
+                padding: '2px 6px',
+                borderRadius: '4px',
+                backgroundColor: 'rgba(56, 189, 248, 0.15)',
+                border: '1px solid rgba(56, 189, 248, 0.4)'
+              }}
+            >
+              <span style={{ fontSize: '10px', color: '#38bdf8', fontWeight: 600, fontFamily: 'monospace' }}>
+                {formatTime(timelineRange.start)} - {formatTime(timelineRange.end)} ({parseFloat((timelineRange.end - timelineRange.start).toFixed(1))}s)
+              </span>
+              <button
+                type="button"
+                onClick={() => {
+                  if (onTranscribeRange) {
+                    onTranscribeRange(timelineRange.start, timelineRange.end);
+                  }
+                }}
+                disabled={isTranscribing}
+                style={{
+                  padding: '2px 7px',
+                  fontSize: '10px',
+                  fontWeight: 700,
+                  borderRadius: '3px',
+                  border: 'none',
+                  backgroundColor: isTranscribing ? '#0284c7' : '#0ea5e9',
+                  color: '#fff',
+                  cursor: isTranscribing ? 'not-allowed' : 'pointer',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '3px'
+                }}
+                title="Transcribe speech in this range with Whisper AI"
+              >
+                {isTranscribing ? <Loader2 size={10} className="animate-spin" /> : <Mic size={10} />}
+                <span>Transcribe</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setTimelineRange(null)}
+                style={{
+                  background: 'none',
+                  border: 'none',
+                  color: '#94a3b8',
+                  cursor: 'pointer',
+                  padding: '0 2px',
+                  display: 'flex',
+                  alignItems: 'center'
+                }}
+                title="Clear selected range"
+              >
+                <X size={11} />
+              </button>
+            </div>
+          )}
+
+          {/* Re-transcribe Single Selected Subtitle Item */}
+          {selectedCount === 1 && !timelineRange && (
+            <button
+              type="button"
+              onClick={() => {
+                const item = subtitles.find((s) => selectedIds.includes(s.id));
+                if (item && onTranscribeRange) {
+                  onTranscribeRange(item.start_time, item.end_time);
+                }
+              }}
+              disabled={isTranscribing}
+              style={{
+                padding: '2px 7px',
+                borderRadius: '4px',
+                fontSize: '10px',
+                fontWeight: 600,
+                border: '1px solid rgba(14, 165, 233, 0.4)',
+                backgroundColor: 'rgba(14, 165, 233, 0.12)',
+                color: '#38bdf8',
+                cursor: isTranscribing ? 'not-allowed' : 'pointer',
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '4px'
+              }}
+              title="Transcribe / Re-transcribe this selected subtitle line with Whisper AI"
+            >
+              {isTranscribing ? <Loader2 size={10} className="animate-spin" /> : <Mic size={10} />}
+              <span>STT Line</span>
+            </button>
+          )}
+
           {/* Speed control when items selected */}
           {selectedCount > 0 && (
             <div
@@ -414,37 +652,163 @@ export default function TimelineEditor({
         </div>
 
         {/* Right Side: Action Buttons */}
-        <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '5px' }}>
           {subtitles.length > 0 && (
             <div
               style={{
                 display: 'flex',
                 alignItems: 'center',
-                gap: '8px',
-                fontSize: '11px',
-                marginRight: '6px',
+                gap: '6px',
+                fontSize: '10px',
+                marginRight: '2px',
                 backgroundColor: 'var(--bg-base)',
-                padding: '4px 10px',
-                borderRadius: '6px',
+                padding: '2px 8px',
+                borderRadius: '5px',
                 border: '1px solid var(--border-light)'
               }}
             >
               <span
-                style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', color: '#60a5fa', fontWeight: 600 }}
+                style={{ display: 'inline-flex', alignItems: 'center', gap: '3px', color: '#60a5fa', fontWeight: 600 }}
                 title="Detected Male voices"
               >
-                <span style={{ width: '6px', height: '6px', borderRadius: '50%', backgroundColor: '#3b82f6' }} />
+                <span style={{ width: '5px', height: '5px', borderRadius: '50%', backgroundColor: '#3b82f6' }} />
                 {subtitles.filter((s) => s.gender === 'Male').length} Male
               </span>
               <span style={{ color: 'var(--border-light)' }}>•</span>
               <span
-                style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', color: '#34d399', fontWeight: 600 }}
+                style={{ display: 'inline-flex', alignItems: 'center', gap: '3px', color: '#34d399', fontWeight: 600 }}
                 title="Detected Female voices"
               >
-                <span style={{ width: '6px', height: '6px', borderRadius: '50%', backgroundColor: '#10b981' }} />
-                {subtitles.filter((s) => s.gender === 'Female').length} Female
+                <span style={{ width: '5px', height: '5px', borderRadius: '50%', backgroundColor: '#10b981' }} />
+                {subtitles.filter((s) => s.gender === 'Female' || !s.gender).length} Female
               </span>
+              {subtitles.some((s) => s.gender && !['Male', 'Female'].includes(s.gender)) && (
+                <>
+                  <span style={{ color: 'var(--border-light)' }}>•</span>
+                  <span style={{ color: '#fbbf24', fontWeight: 600 }} title="Elder, Child and Villain characters">
+                    🎭 {subtitles.filter((s) => s.gender && !['Male', 'Female'].includes(s.gender)).length} Custom
+                  </span>
+                </>
+              )}
+              {onOpenCastModal && (
+                <>
+                  <span style={{ color: 'var(--border-light)' }}>•</span>
+                  <button
+                    type="button"
+                    onClick={onOpenCastModal}
+                    style={{
+                      padding: '1px 6px',
+                      fontSize: '9.5px',
+                      fontWeight: 600,
+                      borderRadius: '4px',
+                      border: '1px solid rgba(124, 58, 237, 0.4)',
+                      backgroundColor: 'rgba(124, 58, 237, 0.15)',
+                      color: '#c4b5fd',
+                      cursor: 'pointer',
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: '3px'
+                    }}
+                    title="Series Cast Manager: Character personas across episodes"
+                  >
+                    🎭 Cast ({castMembers.length})
+                  </button>
+                </>
+              )}
             </div>
+          )}
+
+          {/* 🎯 Lip-Sync Snap Button (Direct Sync with Video) */}
+          {subtitles.some((it) => it.audio_url || it.audio_status === 'ready') && onResetAudioAlignment && (
+            <button
+              onClick={onResetAudioAlignment}
+              style={{
+                padding: '2px 8px',
+                borderRadius: '5px',
+                fontSize: '10px',
+                fontWeight: 600,
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '4px',
+                cursor: 'pointer',
+                border: '1px solid #3b82f6',
+                backgroundColor: 'rgba(59, 130, 246, 0.2)',
+                color: '#60a5fa',
+                boxShadow: '0 1px 4px rgba(59, 130, 246, 0.25)',
+                transition: 'all 0.15s ease'
+              }}
+              title="🎯 Snap Audio to Video (Strict Lip-Sync): Resets all audio start times to match character speech on screen exactly"
+            >
+              <Compass size={11} style={{ color: '#60a5fa' }} />
+              <span>Lip-Sync</span>
+            </button>
+          )}
+
+          {/* Audio Overlap Warning & Auto-Align (Ripple) Button */}
+          {subtitles.some((it) => it.audio_url || it.audio_status === 'ready') && onAutoFixOverlaps && (
+            <button
+              onClick={onAutoFixOverlaps}
+              style={{
+                padding: '2px 8px',
+                borderRadius: '5px',
+                fontSize: '10px',
+                fontWeight: 600,
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '4px',
+                cursor: 'pointer',
+                border: totalOverlaps > 0 ? '1px solid #f59e0b' : '1px solid var(--border-light)',
+                backgroundColor: totalOverlaps > 0 ? 'rgba(245, 158, 11, 0.2)' : 'var(--bg-base)',
+                color: totalOverlaps > 0 ? '#fbbf24' : 'var(--text-secondary)',
+                boxShadow: totalOverlaps > 0 ? '0 1px 4px rgba(245, 158, 11, 0.3)' : 'none',
+                transition: 'all 0.15s ease'
+              }}
+              title={
+                totalOverlaps > 0
+                  ? `${totalOverlaps} speech lines overlap! Click to auto-chain sequentially (Note: this pushes audio into future lines).`
+                  : 'Re-align voice tracks sequentially (Ripple chaining)'
+              }
+            >
+              <Sparkles size={11} style={{ color: totalOverlaps > 0 ? '#fbbf24' : 'inherit' }} />
+              {totalOverlaps > 0 ? (
+                <span>⚠️ {totalOverlaps} Ripple Align</span>
+              ) : (
+                <span>Ripple Align</span>
+              )}
+            </button>
+          )}
+
+          {/* ⚡ Auto Speed-Stretch Fit Button */}
+          {subtitles.some((it) => it.audio_url || it.audio_status === 'ready') && onAutoSpeedFit && (
+            <button
+              onClick={() => onAutoSpeedFit('exceeded')}
+              disabled={isSpeedFitting}
+              style={{
+                padding: '2px 8px',
+                borderRadius: '5px',
+                fontSize: '10px',
+                fontWeight: 600,
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '4px',
+                cursor: isSpeedFitting ? 'not-allowed' : 'pointer',
+                border: exceededCount > 0 || totalOverlaps > 0 ? '1px solid #10b981' : '1px solid var(--border-light)',
+                backgroundColor: exceededCount > 0 || totalOverlaps > 0 ? 'rgba(16, 185, 129, 0.2)' : 'var(--bg-base)',
+                color: exceededCount > 0 || totalOverlaps > 0 ? '#34d399' : 'var(--text-secondary)',
+                boxShadow: exceededCount > 0 || totalOverlaps > 0 ? '0 1px 4px rgba(16, 185, 129, 0.25)' : 'none',
+                transition: 'all 0.15s ease'
+              }}
+              title="Auto Pitch-Preserved Speed-Stretch: Accelerate audio tempo to fit inside subtitle slots without shifting timing"
+            >
+              {isSpeedFitting ? <Loader2 size={11} className="animate-spin" /> : <Clock size={11} />}
+              <span>
+                {isSpeedFitting
+                  ? 'Fitting...'
+                  : exceededCount > 0 || totalOverlaps > 0
+                  ? `Speed-Fit (${exceededCount || totalOverlaps})`
+                  : 'Speed-Fit'}
+              </span>
+            </button>
           )}
 
           {/* UVR Vocal Removal Button */}
@@ -452,31 +816,56 @@ export default function TimelineEditor({
             onClick={onRemoveVocalsClick}
             disabled={isRemovingVocals || !hasVideoLoaded}
             style={{
-              padding: '6px 14px',
-              borderRadius: '6px',
-              fontSize: '12px',
-              fontWeight: 500,
+              padding: '2px 9px',
+              borderRadius: '5px',
+              fontSize: '10px',
+              fontWeight: 600,
               display: 'inline-flex',
               alignItems: 'center',
-              gap: '6px',
+              gap: '4px',
               cursor: isRemovingVocals || !hasVideoLoaded ? 'not-allowed' : 'pointer',
               opacity: isRemovingVocals || !hasVideoLoaded ? 0.65 : 1,
               border: 'none',
               backgroundColor: isRemovingVocals ? '#4f46e5' : hasCleanBgm ? '#4338ca' : '#6366f1',
               color: '#fff',
-              boxShadow: '0 2px 6px rgba(99, 102, 241, 0.35)',
+              boxShadow: '0 1px 4px rgba(99, 102, 241, 0.35)',
               transition: 'all 0.15s ease'
             }}
             title="Erase original dialogue speech and keep clean background music & effects using UVR AI"
           >
             {isRemovingVocals ? (
-              <Loader2 size={14} className="animate-spin" />
+              <Loader2 size={11} className="animate-spin" />
             ) : hasCleanBgm ? (
-              <CheckCircle2 size={14} style={{ color: '#a5b4fc' }} />
+              <CheckCircle2 size={11} style={{ color: '#a5b4fc' }} />
             ) : (
-              <MicOff size={14} />
+              <MicOff size={11} />
             )}
-            {isRemovingVocals ? 'Removing Vocals...' : hasCleanBgm ? 'Vocals Erased ✨' : 'Remove Vocals (UVR)'}
+            {isRemovingVocals ? 'Removing...' : hasCleanBgm ? 'Vocals Erased' : 'UVR Vocals'}
+          </button>
+
+          {/* Upload Custom BGM Button */}
+          <button
+            type="button"
+            onClick={() => bgmFileInputRef.current && bgmFileInputRef.current.click()}
+            disabled={isUploadingBgm}
+            style={{
+              padding: '2px 8px',
+              borderRadius: '5px',
+              fontSize: '10px',
+              fontWeight: 600,
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: '4px',
+              cursor: isUploadingBgm ? 'not-allowed' : 'pointer',
+              border: hasCleanBgm ? '1px solid rgba(139, 92, 246, 0.4)' : '1px solid rgba(99, 102, 241, 0.4)',
+              backgroundColor: hasCleanBgm ? 'rgba(139, 92, 246, 0.15)' : 'rgba(99, 102, 241, 0.12)',
+              color: hasCleanBgm ? '#c4b5fd' : '#a5b4fc',
+              transition: 'all 0.15s ease'
+            }}
+            title="Upload custom MP3, WAV or M4A music track into Timeline Track B1"
+          >
+            {isUploadingBgm ? <Loader2 size={11} className="animate-spin" /> : <Music size={11} />}
+            <span>{isUploadingBgm ? 'Uploading...' : hasCleanBgm ? '🎵 Replace BGM' : '🎵 Add BGM'}</span>
           </button>
         </div>
       </div>
@@ -826,6 +1215,26 @@ export default function TimelineEditor({
               >
                 {isMutedA1 ? <VolumeX size={11} /> : <Volume2 size={11} />}
               </button>
+              {totalOverlaps > 0 && onAutoFixOverlaps && (
+                <button
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onAutoFixOverlaps();
+                  }}
+                  style={{
+                    background: 'none',
+                    border: 'none',
+                    color: '#fbbf24',
+                    cursor: 'pointer',
+                    padding: 0,
+                    display: 'flex',
+                    alignItems: 'center'
+                  }}
+                  title={`${totalOverlaps} audio overlaps detected. Click to auto-chain speech!`}
+                >
+                  <Sparkles size={11} />
+                </button>
+              )}
               <button
                 onClick={(e) => {
                   e.stopPropagation();
@@ -844,23 +1253,35 @@ export default function TimelineEditor({
               </button>
             </div>
 
-            {/* Audio Blocks on A1 (Exact DAI-Dubber Speed Ratio Badges!) */}
+            {/* Audio Blocks on A1 (Exact DAI-Dubber Speed Ratio Badges & Ripple Support!) */}
             {subtitles
               .filter((it) => it.audio_url || it.audio_status === 'ready')
               .map((item) => {
-                const aStart = item.audio_start !== undefined && item.audio_start !== null ? item.audio_start : item.start_time;
-                const aDuration = item.audio_duration || (item.end_time - item.start_time);
+                const aStart = item.audio_start !== undefined && item.audio_start !== null ? Number(item.audio_start) : Number(item.start_time);
+                const aDuration = Number(item.audio_duration) || Math.max(0.5, Number(item.end_time) - Number(item.start_time));
                 const left = (aStart / duration) * 100;
                 const width = Math.max(0.4, (aDuration / duration) * 100);
                 const isSelected = selectedIds.includes(item.id);
                 const isPlayingThis = playingAudioId === item.id;
+                const hasOverlap = overlapMap[item.id]?.hasOverlap;
+                const overlapSec = overlapMap[item.id]?.overlapSec;
 
                 // Calculated speed multiplier label (e.g. 1.0x, 1.4x, 2.2x)
-                const speedLabel = item.speed ? `${item.speed.toFixed(1)}x` : '1.0x';
+                const speedLabel = item.speed ? `${Number(item.speed).toFixed(1)}x` : '1.0x';
 
                 return (
                   <div
                     key={`audio-${item.id}`}
+                    onMouseDown={(e) => {
+                      if (e.target.closest('button')) return;
+                      e.stopPropagation();
+                      onSelectIds([item.id]);
+                      setDraggingAudioItem({
+                        id: item.id,
+                        startX: e.clientX,
+                        origAudioStart: aStart
+                      });
+                    }}
                     onClick={(e) => {
                       e.stopPropagation();
                       onSelectIds([item.id]);
@@ -875,8 +1296,20 @@ export default function TimelineEditor({
                       width: `${width}%`,
                       top: '4px',
                       bottom: '4px',
-                      backgroundColor: isPlayingThis ? '#059669' : isSelected ? '#6366f1' : '#4f46e5',
-                      border: isPlayingThis ? '1px solid #34d399' : isSelected ? '1px solid #a5b4fc' : '1px solid #6366f1',
+                      backgroundColor: isPlayingThis
+                        ? '#059669'
+                        : hasOverlap
+                        ? 'rgba(180, 83, 9, 0.85)'
+                        : isSelected
+                        ? '#6366f1'
+                        : '#4f46e5',
+                      border: isPlayingThis
+                        ? '1px solid #34d399'
+                        : hasOverlap
+                        ? '1px solid #f59e0b'
+                        : isSelected
+                        ? '1px solid #a5b4fc'
+                        : '1px solid #6366f1',
                       borderRadius: '4px',
                       color: '#fff',
                       fontSize: '10px',
@@ -887,17 +1320,23 @@ export default function TimelineEditor({
                       overflow: 'hidden',
                       whiteSpace: 'nowrap',
                       textOverflow: 'ellipsis',
-                      cursor: 'pointer',
+                      cursor: draggingAudioItem?.id === item.id ? 'grabbing' : 'grab',
                       boxShadow: isPlayingThis
                         ? '0 0 0 2px #34d399, 0 4px 10px rgba(16, 185, 129, 0.5)'
+                        : hasOverlap
+                        ? '0 0 8px rgba(245, 158, 11, 0.6)'
                         : isSelected
                         ? '0 0 0 2px #fff, 0 4px 6px rgba(0, 0, 0, 0.3)'
                         : 'none',
                       zIndex: isPlayingThis ? 25 : isSelected ? 20 : 10,
                       userSelect: 'none',
-                      transition: 'all 0.15s ease'
+                      transition: draggingAudioItem?.id === item.id ? 'none' : 'all 0.15s ease'
                     }}
-                    title={`Audio: ${item.gender} - Speed: ${speedLabel} - Click to preview`}
+                    title={
+                      hasOverlap
+                        ? `⚠️ Overlaps next line by +${overlapSec}s! Drag to move or click 'Auto-Align' to fix.`
+                        : `Audio: ${item.gender || 'Female'} - Speed: ${speedLabel} (Drag to adjust position, Click to preview)`
+                    }
                   >
                     <span
                       style={{
@@ -912,6 +1351,21 @@ export default function TimelineEditor({
                     >
                       {item.gender === 'Male' ? 'M' : 'F'}
                     </span>
+                    {hasOverlap && (
+                      <span
+                        style={{
+                          fontSize: '9px',
+                          fontWeight: 700,
+                          padding: '1px 4px',
+                          borderRadius: '2px',
+                          backgroundColor: '#f59e0b',
+                          color: '#000',
+                          flexShrink: 0
+                        }}
+                      >
+                        +{overlapSec}s
+                      </span>
+                    )}
                     <Volume2 size={11} style={{ flexShrink: 0, opacity: 0.8 }} />
                     <span style={{ fontFamily: 'monospace', fontSize: '9px' }}>
                       {speedLabel}
@@ -921,20 +1375,33 @@ export default function TimelineEditor({
               })}
           </div>
 
-          {/* Track B1 (Clean Instrumental / BGM Soundtrack) */}
+          {/* Track B1 (Clean Instrumental / Custom BGM Soundtrack) */}
           <div
+            onDragOver={(e) => {
+              e.preventDefault();
+              e.stopPropagation();
+            }}
+            onDrop={(e) => {
+              e.preventDefault();
+              e.stopPropagation();
+              const file = e.dataTransfer.files && e.dataTransfer.files[0];
+              if (file && onUploadCustomBgm) {
+                onUploadCustomBgm(file);
+              }
+            }}
             style={{
               height: '42px',
               marginTop: '4px',
               backgroundColor: hasCleanBgm ? 'rgba(99, 102, 241, 0.08)' : 'var(--bg-panel)',
-              border: hasCleanBgm ? '1px solid rgba(99, 102, 241, 0.4)' : '1px solid var(--border-color)',
+              border: hasCleanBgm ? '1px solid rgba(99, 102, 241, 0.4)' : '1px dashed var(--border-color)',
               borderRadius: '6px',
               position: 'relative',
               display: 'flex',
-              alignItems: 'center'
+              alignItems: 'center',
+              transition: 'all 0.15s ease'
             }}
           >
-            {/* Sticky B1 Badge */}
+            {/* Sticky B1 Badge & Controls */}
             <div
               style={{
                 position: 'sticky',
@@ -1004,38 +1471,309 @@ export default function TimelineEditor({
                   border: '1px solid rgba(99, 102, 241, 0.3)',
                   display: 'flex',
                   alignItems: 'center',
+                  justifyContent: 'space-between',
                   paddingLeft: '145px',
+                  paddingRight: '8px',
                   gap: '8px',
                   overflow: 'hidden'
                 }}
               >
-                <Music size={13} style={{ color: '#a5b4fc', flexShrink: 0 }} />
-                <span
-                  style={{
-                    fontSize: '11px',
-                    fontWeight: 500,
-                    color: '#c7d2fe',
-                    whiteSpace: 'nowrap',
-                    textOverflow: 'ellipsis',
-                    overflow: 'hidden'
-                  }}
-                >
-                  🎵 Clean Movie Soundtrack (Dialogue Erased by UVR AI) • BGM & Sound Effects
-                </span>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '6px', minWidth: 0, overflow: 'hidden' }}>
+                  <Music size={13} style={{ color: '#a5b4fc', flexShrink: 0 }} />
+                  <span
+                    style={{
+                      fontSize: '11px',
+                      fontWeight: 600,
+                      color: '#c7d2fe',
+                      whiteSpace: 'nowrap',
+                      textOverflow: 'ellipsis',
+                      overflow: 'hidden'
+                    }}
+                    title={cleanBgmTitle || 'Clean Movie Soundtrack'}
+                  >
+                    🎵 {cleanBgmTitle || 'Clean Movie Soundtrack (UVR AI)'}
+                  </span>
+                </div>
+
+                <div style={{ display: 'flex', alignItems: 'center', gap: '5px', flexShrink: 0 }}>
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      bgmFileInputRef.current?.click();
+                    }}
+                    disabled={isUploadingBgm}
+                    style={{
+                      padding: '2px 7px',
+                      backgroundColor: 'rgba(99, 102, 241, 0.25)',
+                      border: '1px solid rgba(99, 102, 241, 0.45)',
+                      borderRadius: '4px',
+                      color: '#c7d2fe',
+                      fontSize: '10px',
+                      fontWeight: 500,
+                      cursor: isUploadingBgm ? 'not-allowed' : 'pointer',
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: '4px'
+                    }}
+                    title="Replace with another MP3/WAV background music"
+                  >
+                    <Upload size={10} />
+                    <span>Change</span>
+                  </button>
+
+                  {onRemoveBgm && (
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onRemoveBgm();
+                      }}
+                      style={{
+                        padding: '2px 5px',
+                        backgroundColor: 'rgba(239, 68, 68, 0.15)',
+                        border: '1px solid rgba(239, 68, 68, 0.3)',
+                        borderRadius: '4px',
+                        color: '#f87171',
+                        fontSize: '10px',
+                        cursor: 'pointer',
+                        display: 'flex',
+                        alignItems: 'center'
+                      }}
+                      title="Clear BGM track"
+                    >
+                      <Trash2 size={10} />
+                    </button>
+                  )}
+                </div>
               </div>
             ) : (
               <div
                 style={{
                   paddingLeft: '56px',
-                  fontSize: '11px',
-                  color: 'var(--text-muted)',
-                  fontStyle: 'italic'
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: '10px'
                 }}
               >
-                Click "Remove Vocals (UVR)" above to isolate clean background music & SFX.
+                <button
+                  type="button"
+                  onClick={() => bgmFileInputRef.current?.click()}
+                  disabled={isUploadingBgm}
+                  style={{
+                    padding: '3px 10px',
+                    borderRadius: '4px',
+                    border: '1px dashed #6366f1',
+                    backgroundColor: 'rgba(99, 102, 241, 0.15)',
+                    color: '#a5b4fc',
+                    fontSize: '11px',
+                    fontWeight: 600,
+                    cursor: isUploadingBgm ? 'not-allowed' : 'pointer',
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: '5px'
+                  }}
+                  title="Upload custom MP3, WAV or M4A music file"
+                >
+                  {isUploadingBgm ? <Loader2 size={12} className="animate-spin" /> : <Plus size={12} />}
+                  <span>{isUploadingBgm ? 'Uploading BGM...' : '+ Add Custom BGM (MP3/WAV)'}</span>
+                </button>
+                <span style={{ fontSize: '11px', color: 'var(--text-muted)' }}>
+                  or drag & drop music file here, or click "Remove Vocals (UVR)" above
+                </span>
               </div>
             )}
           </div>
+
+          {/* 🎯 Timeline Range Selection Overlay (Drag or Shift+Drag to Select STT Region) */}
+          {timelineRange && timelineRange.end > timelineRange.start && (
+            <div
+              style={{
+                position: 'absolute',
+                left: `${(timelineRange.start / duration) * 100}%`,
+                width: `${((timelineRange.end - timelineRange.start) / duration) * 100}%`,
+                top: '22px',
+                bottom: 0,
+                backgroundColor: 'rgba(56, 189, 248, 0.16)',
+                border: '2px dashed #38bdf8',
+                borderRadius: '6px',
+                zIndex: 40,
+                pointerEvents: 'auto',
+                boxShadow: '0 0 16px rgba(56, 189, 248, 0.35)'
+              }}
+              onMouseDown={(e) => {
+                e.stopPropagation();
+              }}
+            >
+              {/* Floating Range Action Bar */}
+              <div
+                style={{
+                  position: 'sticky',
+                  top: '4px',
+                  left: '6px',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '5px',
+                  padding: '3px 8px',
+                  backgroundColor: 'rgba(15, 23, 42, 0.95)',
+                  border: '1px solid #38bdf8',
+                  borderRadius: '6px',
+                  boxShadow: '0 4px 14px rgba(0,0,0,0.7)',
+                  zIndex: 50,
+                  whiteSpace: 'nowrap',
+                  backdropFilter: 'blur(8px)'
+                }}
+                onMouseDown={(e) => e.stopPropagation()}
+              >
+                <span style={{ fontSize: '10px', color: '#38bdf8', fontWeight: 700, fontFamily: 'monospace' }}>
+                  🎯 {formatTime(timelineRange.start)} ➔ {formatTime(timelineRange.end)} ({parseFloat((timelineRange.end - timelineRange.start).toFixed(2))}s)
+                </span>
+
+                {/* 🎙️ STT Transcribe Selected Range */}
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (onTranscribeRange) {
+                      onTranscribeRange(timelineRange.start, timelineRange.end);
+                    }
+                  }}
+                  disabled={isTranscribing}
+                  style={{
+                    padding: '2px 8px',
+                    fontSize: '10px',
+                    fontWeight: 700,
+                    borderRadius: '4px',
+                    border: 'none',
+                    backgroundColor: isTranscribing ? '#0284c7' : '#0ea5e9',
+                    color: '#ffffff',
+                    cursor: isTranscribing ? 'not-allowed' : 'pointer',
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: '4px',
+                    boxShadow: '0 2px 6px rgba(14, 165, 233, 0.4)'
+                  }}
+                  title="Transcribe speech in this selected timeline range using Whisper AI"
+                >
+                  {isTranscribing ? <Loader2 size={11} className="animate-spin" /> : <Mic size={11} />}
+                  <span>{isTranscribing ? 'Transcribing...' : '🎙️ Transcribe STT'}</span>
+                </button>
+
+                {/* ➕ Add Subtitle Block */}
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (onAddSubtitleAtRange) {
+                      onAddSubtitleAtRange(timelineRange.start, timelineRange.end);
+                    }
+                  }}
+                  style={{
+                    padding: '2px 6px',
+                    fontSize: '10px',
+                    fontWeight: 600,
+                    borderRadius: '4px',
+                    border: '1px solid rgba(255, 255, 255, 0.25)',
+                    backgroundColor: 'rgba(255, 255, 255, 0.1)',
+                    color: '#f8fafc',
+                    cursor: 'pointer',
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: '3px'
+                  }}
+                  title="Add an empty subtitle line at this exact time range"
+                >
+                  <Plus size={10} />
+                  <span>Add Line</span>
+                </button>
+
+                {/* 🔁 Play / Seek Range */}
+                <button
+                  type="button"
+                  onClick={() => {
+                    onSeekTime(timelineRange.start);
+                  }}
+                  style={{
+                    padding: '2px 6px',
+                    fontSize: '10px',
+                    fontWeight: 600,
+                    borderRadius: '4px',
+                    border: '1px solid rgba(56, 189, 248, 0.4)',
+                    backgroundColor: 'rgba(56, 189, 248, 0.15)',
+                    color: '#38bdf8',
+                    cursor: 'pointer'
+                  }}
+                  title="Move playhead to start of selected range"
+                >
+                  Play
+                </button>
+
+                {/* ✖ Clear Range */}
+                <button
+                  type="button"
+                  onClick={() => setTimelineRange(null)}
+                  style={{
+                    padding: '1px 4px',
+                    fontSize: '10px',
+                    borderRadius: '3px',
+                    border: 'none',
+                    backgroundColor: 'transparent',
+                    color: '#94a3b8',
+                    cursor: 'pointer'
+                  }}
+                  title="Cancel range selection"
+                >
+                  <X size={11} />
+                </button>
+              </div>
+
+              {/* Left boundary resize handle */}
+              <div
+                className="range-handle"
+                onMouseDown={(e) => {
+                  e.stopPropagation();
+                  setResizingRangeEdge('start');
+                }}
+                style={{
+                  position: 'absolute',
+                  left: '-6px',
+                  top: 0,
+                  bottom: 0,
+                  width: '12px',
+                  cursor: 'ew-resize',
+                  zIndex: 48,
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center'
+                }}
+                title="Drag to adjust start time"
+              >
+                <div style={{ width: '3px', height: '36px', backgroundColor: '#38bdf8', borderRadius: '2px' }} />
+              </div>
+
+              {/* Right boundary resize handle */}
+              <div
+                className="range-handle"
+                onMouseDown={(e) => {
+                  e.stopPropagation();
+                  setResizingRangeEdge('end');
+                }}
+                style={{
+                  position: 'absolute',
+                  right: '-6px',
+                  top: 0,
+                  bottom: 0,
+                  width: '12px',
+                  cursor: 'ew-resize',
+                  zIndex: 48,
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center'
+                }}
+                title="Drag to adjust end time"
+              >
+                <div style={{ width: '3px', height: '36px', backgroundColor: '#38bdf8', borderRadius: '2px' }} />
+              </div>
+            </div>
+          )}
         </div>
       </div>
     </div>

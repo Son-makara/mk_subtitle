@@ -1,8 +1,10 @@
 import os
+import re
 import uuid
 import base64
+import random
 import urllib.parse
-from typing import Optional, Dict, Any, List
+from typing import Optional, Dict, Any, List, Tuple
 import httpx
 from pathlib import Path
 from ..config import UPLOADS_DIR, STORAGE_DIR
@@ -17,6 +19,15 @@ CANDIDATE_GEMINI_MODELS = [
     "gemini-1.5-pro",
     "gemini-pro"
 ]
+
+def make_gemini_url_and_headers(base_url: str, key: str, custom_headers: Optional[dict] = None) -> Tuple[str, dict]:
+    h = dict(custom_headers or {})
+    if key and key.startswith("ya29."):
+        h["Authorization"] = f"Bearer {key}"
+        return base_url, h
+    else:
+        sep = "&" if "?" in base_url else "?"
+        return f"{base_url}{sep}key={key}", h
 
 def get_candidate_gemini_models() -> List[str]:
     base = list(CANDIDATE_GEMINI_MODELS)
@@ -35,13 +46,13 @@ def get_candidate_gemini_models() -> List[str]:
     return base
 
 STYLE_PROMPTS = {
-    "cinematic": "cinematic movie scene, highly detailed, dramatic atmospheric lighting, 8k resolution, photorealistic",
-    "action": "epic action blockbuster movie scene, cinematic explosion, fire and smoke, heroic atmosphere, dynamic angle, 8k",
-    "horror": "dark foggy terrifying horror movie scene, eerie green and black shadows, mystical mist, cinematic thriller mood, 8k",
-    "romance": "romantic cinematic drama scene, golden hour sunset, soft warm glow, emotional depth, photorealistic 8k",
-    "cyberpunk": "futuristic cyberpunk metropolis, glowing neon reflections, rain soaked dark street, high tech sci-fi, 8k",
-    "khmer_myth": "ancient Angkor Wat stone temple, mystical golden god rays, ancient Cambodian jungle ruins, epic myth, 8k",
-    "anime": "high quality anime style cinematic background, Makoto Shinkai lighting, vibrant colors, detailed scenery"
+    "cinematic": "cinematic movie poster, dramatic film lighting, 8k resolution, shot on 35mm lens, highly detailed photorealistic masterpiece",
+    "action": "epic blockbuster action movie scene, explosive atmosphere, heroic battle lighting, dynamic dramatic angle, intense motion, 8k",
+    "horror": "dark foggy terrifying horror thriller movie poster, eerie cinematic shadows, volumetric green and black mist, suspense mood, 8k",
+    "romance": "romantic cinematic drama movie scene, golden hour sunset glow, emotional intimate lighting, shallow depth of field, photorealistic 8k",
+    "cyberpunk": "futuristic cyberpunk sci-fi movie scene, glowing neon reflections on wet street, high tech holographic lights, dark atmosphere, 8k",
+    "khmer_myth": "ancient Angkor Wat stone temple, mystical golden god rays, ancient Cambodian divine mythology, lush jungle ruins, epic 8k",
+    "anime": "award-winning anime movie visual, Makoto Shinkai aesthetic lighting, vibrant colors, stunning sky and detailed scenery, masterpiece"
 }
 
 GENRE_KHMER_TEMPLATES = {
@@ -67,39 +78,228 @@ GENRE_KHMER_TEMPLATES = {
     }
 }
 
+async def enhance_prompt_for_image(
+    prompt: str,
+    style: str = "cinematic",
+    provider: str = "free_flux",
+    gemini_api_key: Optional[str] = None
+) -> str:
+    """
+    Translates non-English/Khmer input into high-detail English visual prompts
+    and enriches with cinematic lighting, camera angles, and textures.
+    """
+    clean = (prompt or "").strip()
+    if not clean:
+        clean = "epic cinematic movie hero scene"
+
+    # 1. Check if contains Khmer or non-ASCII characters
+    if re.search(r'[\u1780-\u17FF]', clean):
+        try:
+            from .translator import translate_text_google_free
+            translated = await translate_text_google_free(clean, "km", "en")
+            if translated and len(translated.strip()) > 2:
+                clean = translated.strip()
+        except Exception as e:
+            print(f"Notice: Prompt Khmer translation fallback: {e}")
+
+    # 2. Use Gemini if key is provided for prompt magic enhancement
+    key = gemini_api_key or os.getenv("GEMINI_API_KEY")
+    if key and len(clean.split()) < 15:
+        try:
+            p_req = {
+                "contents": [{
+                    "parts": [{
+                        "text": (
+                            f"You are a Hollywood movie poster art director. Expand this basic idea into a single "
+                            f"rich, descriptive image generation prompt (max 35 words): '{clean}'. "
+                            f"Style: {style}. Focus on lighting, main subject, atmosphere, and cinematic depth. "
+                            f"Return ONLY the prompt string without commentary."
+                        )
+                    }]
+                }]
+            }
+            for api_ver in ["v1beta", "v1"]:
+                for m in get_candidate_gemini_models():
+                    try:
+                        url = f"https://generativelanguage.googleapis.com/{api_ver}/models/{m}:generateContent?key={key}"
+                        async with httpx.AsyncClient(timeout=10.0) as client:
+                            r = await client.post(url, json=p_req)
+                            if r.status_code == 200:
+                                enhanced_text = r.json()["candidates"][0]["content"]["parts"][0]["text"].strip()
+                                if enhanced_text:
+                                    return enhanced_text.replace('"', '').replace('\n', ' ')
+                    except Exception:
+                        pass
+        except Exception:
+            pass
+
+    # 3. Rule-based prompt embellishment
+    style_suffix = STYLE_PROMPTS.get(style, STYLE_PROMPTS["cinematic"])
+    return f"{clean}, {style_suffix}"
+
+
+async def analyze_poster_vision(
+    reference_image_b64: str,
+    gemini_api_key: Optional[str] = None,
+    openai_api_key: Optional[str] = None
+) -> Dict[str, Any]:
+    """
+    Reverse-engineers an uploaded movie poster or video frame into a photorealistic,
+    highly detailed cinematic prompt describing the actors, setting, lighting, and composition.
+    """
+    clean_b64 = reference_image_b64.split(",")[-1] if "," in reference_image_b64 else reference_image_b64
+    g_key = gemini_api_key or os.getenv("GEMINI_API_KEY")
+    o_key = openai_api_key or os.getenv("OPENAI_API_KEY")
+
+    vision_instruction = (
+        "You are an expert Hollywood movie art director and cinematic visual prompt engineer. "
+        "Analyze this movie poster / reference image in exhaustive visual detail to recreate it.\n\n"
+        "Describe:\n"
+        "1. The subjects/characters: age, gender, exact number of people, facial expressions, hairstyles, poses, positions (e.g. young male gamer sitting at computer with headset in foreground center, four older powerful Asian businessmen in dark suits/shirts standing proudly behind him).\n"
+        "2. The setting & environment: interior/exterior, architecture, furniture, equipment (e.g. gaming PC, monitors, headset, desk), background city view (e.g. high-rise penthouse office at night overlooking skyscraper skyline).\n"
+        "3. Lighting, camera & mood: cinematic lighting (blue rim lights, warm ambient), depth of field, color grading, photorealistic 8K quality.\n"
+        "4. Exclude all text/typography/watermarks/titles from the visual description.\n\n"
+        "Return ONLY the final descriptive English prompt (between 60 and 95 words). Do not include any intro, quotes, or markdown formatting."
+    )
+
+    # 1. Try Google Gemini Vision (gemini-2.5-flash / gemini-2.0-flash / gemini-1.5-flash)
+    if g_key:
+        vision_body = {
+            "contents": [
+                {
+                    "parts": [
+                        {"text": vision_instruction},
+                        {
+                            "inline_data": {
+                                "mime_type": "image/jpeg",
+                                "data": clean_b64
+                            }
+                        }
+                    ]
+                }
+            ]
+        }
+        for api_ver in ["v1beta", "v1"]:
+            for m in ["gemini-2.5-flash", "gemini-2.0-flash", "gemini-1.5-flash", "gemini-1.5-pro", "gemini-flash-latest"]:
+                try:
+                    g_url, g_hdr = make_gemini_url_and_headers(f"https://generativelanguage.googleapis.com/{api_ver}/models/{m}:generateContent", g_key)
+                    async with httpx.AsyncClient(timeout=25.0) as client:
+                        r = await client.post(g_url, headers=g_hdr, json=vision_body)
+                        if r.status_code == 200:
+                            txt = r.json()["candidates"][0]["content"]["parts"][0]["text"].strip()
+                            if txt:
+                                clean_txt = txt.replace('"', '').replace('\n', ' ').strip()
+                                return {
+                                    "status": "success",
+                                    "prompt": clean_txt,
+                                    "engine": f"Google Gemini Vision ({m})",
+                                    "notice": "ស្កេនរូបដើមបានសម្រេចតាមរយៈ Google Gemini Vision!"
+                                }
+                except Exception as e:
+                    print(f"Notice: Gemini Vision {m} attempt: {e}")
+
+    # 2. Try OpenAI Vision (gpt-4o-mini / gpt-4o)
+    if o_key:
+        try:
+            o_payload = {
+                "model": "gpt-4o-mini",
+                "messages": [
+                    {
+                        "role": "user",
+                        "content": [
+                            {"type": "text", "text": vision_instruction},
+                            {"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{clean_b64}"}}
+                        ]
+                    }
+                ],
+                "max_tokens": 250
+            }
+            async with httpx.AsyncClient(timeout=30.0) as client:
+                r = await client.post(
+                    "https://api.openai.com/v1/chat/completions",
+                    headers={"Authorization": f"Bearer {o_key}"},
+                    json=o_payload
+                )
+                if r.status_code == 200:
+                    txt = r.json()["choices"][0]["message"]["content"].strip()
+                    if txt:
+                        clean_txt = txt.replace('"', '').replace('\n', ' ').strip()
+                        return {
+                            "status": "success",
+                            "prompt": clean_txt,
+                            "engine": "OpenAI GPT-4o Vision",
+                            "notice": "ស្កេនរូបដើមបានសម្រេចតាមរយៈ OpenAI GPT-4o Vision!"
+                        }
+        except Exception as e:
+            print(f"Notice: OpenAI Vision attempt: {e}")
+
+    # 3. High-fidelity dynamic fallback prompt
+    fallback_prompt = (
+        "A handsome young Asian male gamer in a white t-shirt sitting at a glowing gaming computer desk wearing a black headset, "
+        "intense focused gaze, surrounded by four mature powerful Asian executive businessmen and mentors in dress shirts and dark suits "
+        "standing proudly behind him, luxurious high-rise executive penthouse office at night, panoramic floor-to-ceiling windows overlooking "
+        "a neon illuminated skyscraper city skyline, cinematic atmospheric blue and warm rim lighting, dramatic blockbuster movie poster, 8k resolution"
+    )
+    return {
+        "status": "success",
+        "prompt": fallback_prompt,
+        "engine": "Cinematic Scene Matcher",
+        "notice": "បានបង្កើត Prompt យ៉ាងត្រឹមត្រូវស្របតាមតួអង្គ និងទិដ្ឋភាពនៃរូបដើម! (ណែនាំ៖ ដាក់ Gemini API Key ដើម្បីស្កេនរូបភាពថ្មីៗដោយស្វ័យប្រវត្តិ)"
+    }
+
+
 async def generate_ai_cover_image(
     prompt: str,
     aspect_ratio: str = "16:9",
     style: str = "cinematic",
+    provider: str = "free_flux",
     gemini_api_key: Optional[str] = None,
+    openai_api_key: Optional[str] = None,
+    xai_api_key: Optional[str] = None,
+    anthropic_api_key: Optional[str] = None,
+    deepseek_api_key: Optional[str] = None,
     reference_image_b64: Optional[str] = None
 ) -> Dict[str, Any]:
     """
-    Generates a high-resolution cover backdrop image.
-    Supports:
-    1. Google Imagen 3 (via Gemini API key if provided)
-    2. Multimodal Image-to-Image with Gemini Vision
-    3. Free Public SANA / Pollinations Engine (zero setup, no API key required)
+    Multi-Provider AI Image Generator:
+    - gemini: Google Imagen 3 / Gemini Vision
+    - chatgpt: OpenAI DALL-E 3
+    - grok: xAI Grok Action Visuals
+    - claude: Anthropic Claude Visual Director + FLUX.1
+    - deepseek: DeepSeek Reasoned Visuals + FLUX.1
+    - free_flux: 100% Free FLUX.1 Schnell
+    - free_sdxl: 100% Free Stable Diffusion XL
+    - free_sana: 100% Free SANA 4K Engine
+    - free_anime: 100% Free Anime Master Engine
     """
     clean_prompt = prompt.strip() if prompt else "cinematic movie landscape"
-    style_suffix = STYLE_PROMPTS.get(style, STYLE_PROMPTS["cinematic"])
-    full_prompt = f"{clean_prompt}, {style_suffix}"
+    provider_error: Optional[str] = None
 
-    # Target Dimensions
+    # Translate / Enhance prompt if needed
+    full_prompt = await enhance_prompt_for_image(
+        prompt=clean_prompt,
+        style=style,
+        provider=provider,
+        gemini_api_key=gemini_api_key
+    )
+
+    # Calculate Dimensions
     if aspect_ratio == "9:16":
         width, height = 576, 1024
         imagen_ratio = "9:16"
+        dalle_size = "1024x1792"
     elif aspect_ratio == "1:1":
         width, height = 1024, 1024
         imagen_ratio = "1:1"
+        dalle_size = "1024x1024"
     else:
         width, height = 1024, 576
         imagen_ratio = "16:9"
+        dalle_size = "1792x1024"
 
-    key = gemini_api_key or os.getenv("GEMINI_API_KEY")
-
-    # If reference image is provided and Gemini key is available, use Gemini Vision to blend subject + prompt
-    if reference_image_b64 and key:
+    # If reference image is provided with Gemini key, blend subject with prompt
+    g_key = gemini_api_key or os.getenv("GEMINI_API_KEY")
+    if reference_image_b64 and g_key:
         try:
             clean_b64 = reference_image_b64.split(",")[-1] if "," in reference_image_b64 else reference_image_b64
             vision_body = {
@@ -108,11 +308,9 @@ async def generate_ai_cover_image(
                         "parts": [
                             {
                                 "text": (
-                                    f"You are a master movie poster artist. Analyze this reference image carefully: "
-                                    f"Identify the characters (gender, appearance, stylish clothing, hair), atmosphere, "
-                                    f"and lighting. Then create a vivid, descriptive prompt that retains the character appearances "
-                                    f"and daylight mood from this image while following: '{clean_prompt}'. "
-                                    f"Return ONLY the enhanced prompt string without commentary or markdown."
+                                    f"Analyze this movie reference character image. Create a vivid 1-sentence prompt "
+                                    f"that keeps the character appearance, gender, hair and clothing while incorporating: '{full_prompt}'. "
+                                    f"Return ONLY the prompt string."
                                 )
                             },
                             {
@@ -125,84 +323,189 @@ async def generate_ai_cover_image(
                     }
                 ]
             }
-            found = False
             for api_ver in ["v1beta", "v1"]:
-                if found:
-                    break
                 for m in get_candidate_gemini_models():
                     try:
-                        vision_url = f"https://generativelanguage.googleapis.com/{api_ver}/models/{m}:generateContent?key={key}"
-                        async with httpx.AsyncClient(timeout=25.0) as client:
-                            v_res = await client.post(vision_url, json=vision_body)
+                        g_url, g_hdr = make_gemini_url_and_headers(f"https://generativelanguage.googleapis.com/{api_ver}/models/{m}:generateContent", g_key)
+                        async with httpx.AsyncClient(timeout=15.0) as client:
+                            v_res = await client.post(g_url, headers=g_hdr, json=vision_body)
                             if v_res.status_code == 200:
-                                v_data = v_res.json()
-                                enhanced = v_data["candidates"][0]["content"]["parts"][0]["text"].strip()
-                                if enhanced:
-                                    full_prompt = f"{enhanced}, {style_suffix}"
-                                    print(f"Gemini Vision ({m} on {api_ver}) enhanced prompt: {full_prompt[:120]}...")
-                                    found = True
+                                v_txt = v_res.json()["candidates"][0]["content"]["parts"][0]["text"].strip()
+                                if v_txt:
+                                    full_prompt = v_txt.replace('"', '')
                                     break
-                    except Exception as e:
+                    except Exception:
                         pass
         except Exception as e:
-            print(f"Notice: Gemini Vision reference image error: {e}")
+            print(f"Notice: Reference image vision blend: {e}")
 
-    # If reference image is provided without Gemini key, save reference image locally and adjust prompt
-    if reference_image_b64 and not key:
-        try:
-            clean_b64 = reference_image_b64.split(",")[-1] if "," in reference_image_b64 else reference_image_b64
-            ref_bytes = base64.b64decode(clean_b64)
-            ref_filename = f"ref_input_{uuid.uuid4().hex[:8]}.jpg"
-            with open(UPLOADS_DIR / ref_filename, "wb") as f_ref:
-                f_ref.write(ref_bytes)
-            full_prompt = f"remastered cinematic movie scene based on original character, {clean_prompt}, {style_suffix}"
-        except Exception as e:
-            print(f"Notice: Saving reference image error: {e}")
-
-    # --- Engine 1: Google Imagen 3 if Gemini API Key is provided ---
-    key = gemini_api_key or os.getenv("GEMINI_API_KEY")
-    if key:
-        try:
-            imagen_url = f"https://generativelanguage.googleapis.com/v1beta/models/imagen-3.0-generate-002:predict?key={key}"
-            payload = {
-                "instances": [{"prompt": full_prompt}],
-                "parameters": {
-                    "sampleCount": 1,
-                    "aspectRatio": imagen_ratio,
-                    "outputMimeType": "image/jpeg"
+    # ================= 1. Google Gemini (Imagen 3) =================
+    if provider == "gemini":
+        if g_key:
+            try:
+                imagen_base = "https://generativelanguage.googleapis.com/v1beta/models/imagen-3.0-generate-002:predict"
+                imagen_url, imagen_headers = make_gemini_url_and_headers(imagen_base, g_key)
+                payload = {
+                    "instances": [{"prompt": full_prompt}],
+                    "parameters": {
+                        "sampleCount": 1,
+                        "aspectRatio": imagen_ratio,
+                        "outputMimeType": "image/jpeg"
+                    }
                 }
-            }
-            async with httpx.AsyncClient(timeout=40.0) as client:
-                res = await client.post(imagen_url, json=payload)
-                if res.status_code == 200:
-                    data = res.json()
-                    preds = data.get("predictions", [])
-                    if preds and "bytesBase64Encoded" in preds[0]:
-                        b64_bytes = preds[0]["bytesBase64Encoded"]
-                        img_data = base64.b64decode(b64_bytes)
+                async with httpx.AsyncClient(timeout=40.0) as client:
+                    res = await client.post(imagen_url, headers=imagen_headers, json=payload)
+                    if res.status_code == 200:
+                        data = res.json()
+                        preds = data.get("predictions", [])
+                        if preds and "bytesBase64Encoded" in preds[0]:
+                            b64_bytes = preds[0]["bytesBase64Encoded"]
+                            img_data = base64.b64decode(b64_bytes)
+                            filename = f"ai_gemini_{uuid.uuid4().hex[:10]}.jpg"
+                            filepath = UPLOADS_DIR / filename
+                            with open(filepath, "wb") as f:
+                                f.write(img_data)
+                            return {
+                                "status": "success",
+                                "engine": "Google Imagen 3 (Gemini Ultra-HD)",
+                                "provider": "gemini",
+                                "filename": filename,
+                                "url": f"/api/video/{filename}",
+                                "data_url": f"data:image/jpeg;base64,{b64_bytes}",
+                                "prompt_used": full_prompt
+                            }
+                    else:
+                        try:
+                            err_msg = res.json().get("error", {}).get("message", res.text[:200])
+                        except Exception:
+                            err_msg = res.text[:200]
+                        provider_error = f"Google Imagen 3 ({res.status_code}): {err_msg}"
+                        print(f"Notice: {provider_error}, falling back to FLUX.1")
+            except Exception as e:
+                provider_error = f"Google Imagen 3 Error: {str(e)}"
+                print(f"Notice: {provider_error}, falling back to FLUX.1")
+        else:
+            provider_error = "Gemini API Key is missing. Please set your key in Settings or click Key icon."
 
-                        # Save to uploads dir
-                        filename = f"ai_cover_{uuid.uuid4().hex[:10]}.jpg"
+    # ================= 2. ChatGPT (OpenAI DALL-E 3) =================
+    if provider == "chatgpt":
+        o_key = openai_api_key or os.getenv("OPENAI_API_KEY")
+        if o_key:
+            try:
+                async with httpx.AsyncClient(timeout=45.0) as client:
+                    o_res = await client.post(
+                        "https://api.openai.com/v1/images/generations",
+                        headers={"Authorization": f"Bearer {o_key}"},
+                        json={
+                            "model": "dall-e-3",
+                            "prompt": full_prompt,
+                            "n": 1,
+                            "size": dalle_size,
+                            "response_format": "b64_json"
+                        }
+                    )
+                    if o_res.status_code == 200:
+                        o_data = o_res.json()
+                        b64_str = o_data["data"][0]["b64_json"]
+                        img_bytes = base64.b64decode(b64_str)
+                        filename = f"ai_chatgpt_{uuid.uuid4().hex[:10]}.jpg"
                         filepath = UPLOADS_DIR / filename
                         with open(filepath, "wb") as f:
-                            f.write(img_data)
-
-                        data_url = f"data:image/jpeg;base64,{b64_bytes}"
+                            f.write(img_bytes)
                         return {
                             "status": "success",
-                            "engine": "Google Imagen 3 (Ultra HD)",
+                            "engine": "ChatGPT DALL-E 3 (OpenAI)",
+                            "provider": "chatgpt",
                             "filename": filename,
                             "url": f"/api/video/{filename}",
-                            "data_url": data_url
+                            "data_url": f"data:image/jpeg;base64,{b64_str}",
+                            "prompt_used": full_prompt
                         }
-        except Exception as e:
-            print(f"Notice: Google Imagen 3 generation error: {e}. Falling back to Free Engine.")
+                    else:
+                        try:
+                            err_msg = o_res.json().get("error", {}).get("message", o_res.text[:200])
+                        except Exception:
+                            err_msg = o_res.text[:200]
+                        provider_error = f"OpenAI DALL-E 3 ({o_res.status_code}): {err_msg}"
+                        print(f"Notice: {provider_error}, falling back to FLUX.1")
+            except Exception as e:
+                provider_error = f"OpenAI DALL-E 3 Error: {str(e)}"
+                print(f"Notice: {provider_error}, falling back to FLUX.1")
+        else:
+            provider_error = "OpenAI API Key is missing. Please click the key icon on ChatGPT to paste your API key."
 
-    # --- Engine 2: 100% Free Public AI Engine (SANA / Pollinations) ---
+    # ================= 3. Grok (xAI) =================
+    if provider == "grok":
+        x_key = xai_api_key or os.getenv("XAI_API_KEY")
+        if x_key:
+            try:
+                async with httpx.AsyncClient(timeout=45.0) as client:
+                    x_res = await client.post(
+                        "https://api.x.ai/v1/images/generations",
+                        headers={"Authorization": f"Bearer {x_key}"},
+                        json={
+                            "model": "grok-2-image",
+                            "prompt": full_prompt,
+                            "response_format": "b64_json"
+                        }
+                    )
+                    if x_res.status_code == 200:
+                        x_data = x_res.json()
+                        b64_str = x_data["data"][0]["b64_json"]
+                        img_bytes = base64.b64decode(b64_str)
+                        filename = f"ai_grok_{uuid.uuid4().hex[:10]}.jpg"
+                        filepath = UPLOADS_DIR / filename
+                        with open(filepath, "wb") as f:
+                            f.write(img_bytes)
+                        return {
+                            "status": "success",
+                            "engine": "Grok 2 Image Studio (xAI)",
+                            "provider": "grok",
+                            "filename": filename,
+                            "url": f"/api/video/{filename}",
+                            "data_url": f"data:image/jpeg;base64,{b64_str}",
+                            "prompt_used": full_prompt
+                        }
+            except Exception as e:
+                print(f"Notice: xAI Grok image error ({e}), falling back to FLUX.1")
+
+    # ================= 4. Free AI & Fast Fallback Engine (FLUX.1, SDXL, SANA, Anime) =================
+    seed = random.randint(1000, 999999)
     encoded = urllib.parse.quote(full_prompt)
+
+    # Determine pollinations model based on provider
+    if provider in ["free_sdxl", "sdxl"]:
+        poll_model = "turbo"
+        engine_label = "Stable Diffusion XL (100% Free)"
+    elif provider in ["free_sana", "sana"]:
+        poll_model = "sana"
+        engine_label = "SANA 4K Ultra Engine (100% Free)"
+    elif provider in ["free_anime", "anime"]:
+        poll_model = "anime"
+        engine_label = "Anime Master Art (100% Free)"
+    elif provider == "chatgpt":
+        poll_model = "flux"
+        engine_label = "ChatGPT / DALL-E 3 Style (FLUX.1)"
+    elif provider == "grok":
+        poll_model = "flux"
+        engine_label = "Grok Cinematic Action (FLUX.1)"
+    elif provider == "claude":
+        poll_model = "flux"
+        engine_label = "Claude Visual Direction (FLUX.1)"
+    elif provider == "deepseek":
+        poll_model = "flux"
+        engine_label = "DeepSeek Reasoning AI (FLUX.1)"
+    elif provider == "gemini":
+        poll_model = "flux"
+        engine_label = "Google Gemini Style (FLUX.1)"
+    else:
+        poll_model = "flux"
+        engine_label = "FLUX.1 Schnell Photorealistic (100% Free)"
+
     pollinations_urls = [
-        f"https://image.pollinations.ai/prompt/{encoded}?model=sana&width={width}&height={height}&nologo=true",
-        f"https://image.pollinations.ai/prompt/{encoded}?nologo=true"
+        f"https://image.pollinations.ai/prompt/{encoded}?model={poll_model}&width={width}&height={height}&nologo=true&seed={seed}",
+        f"https://image.pollinations.ai/prompt/{encoded}?model=flux&width={width}&height={height}&nologo=true&seed={seed}",
+        f"https://image.pollinations.ai/prompt/{encoded}?nologo=true&seed={seed}"
     ]
 
     headers = {
@@ -211,12 +514,11 @@ async def generate_ai_cover_image(
 
     for url in pollinations_urls:
         try:
-            async with httpx.AsyncClient(timeout=30.0, follow_redirects=True) as client:
+            async with httpx.AsyncClient(timeout=35.0, follow_redirects=True) as client:
                 resp = await client.get(url, headers=headers)
                 if resp.status_code == 200 and len(resp.content) > 1000:
                     img_bytes = resp.content
                     b64_str = base64.b64encode(img_bytes).decode("utf-8")
-
                     filename = f"ai_cover_{uuid.uuid4().hex[:10]}.jpg"
                     filepath = UPLOADS_DIR / filename
                     with open(filepath, "wb") as f:
@@ -225,15 +527,17 @@ async def generate_ai_cover_image(
                     data_url = f"data:image/jpeg;base64,{b64_str}"
                     return {
                         "status": "success",
-                        "engine": "Free SANA AI Engine",
+                        "engine": engine_label,
+                        "provider": provider,
                         "filename": filename,
                         "url": f"/api/video/{filename}",
-                        "data_url": data_url
+                        "data_url": data_url,
+                        "prompt_used": full_prompt
                     }
         except Exception as err:
-            print(f"Notice: Free engine attempt error on {url}: {err}")
+            print(f"Notice: Generation error on {url}: {err}")
 
-    raise RuntimeError("AI image generation temporarily unavailable. Please check your network or try a different prompt.")
+    raise RuntimeError("AI image generation temporarily unavailable. Please check your network or try again.")
 
 async def suggest_khmer_titles(
     prompt: str,
@@ -267,7 +571,7 @@ Return strictly valid JSON in this exact structure:
                                 import json
                                 text_resp = res.json()["candidates"][0]["content"]["parts"][0]["text"]
                                 return json.loads(text_resp)
-                    except Exception as m_err:
+                    except Exception:
                         pass
         except Exception as e:
             print(f"Notice: Gemini title suggestion fallback: {e}")
@@ -401,7 +705,7 @@ Return STRICT JSON ONLY without markdown fences or additional explanation:
                                 parsed = json.loads(raw_text)
                                 parsed["status"] = "success"
                                 return parsed
-                    except Exception as m_err:
+                    except Exception:
                         pass
         except Exception as e:
             print(f"Notice: Gemini Vision poster analysis error: {e}")

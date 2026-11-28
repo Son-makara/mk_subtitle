@@ -349,14 +349,24 @@ def main():
         while time.time() - start_time < max_wait:
             if is_port_in_use(port, host):
                 break
-            time.sleep(0.08)
+            time.sleep(0.03)
 
-        # Seamlessly navigate to the interactive app
-        time.sleep(0.1)
+        # Seamlessly navigate to the interactive app immediately
         win.load_url(target_url)
 
-    # 3. Start GUI event loop immediately with instant visual feedback
-    webview.start(on_window_ready, window, icon=icon_path, debug=False)
+    # 3. Persistent user profile directory to preserve tools config, localStorage and browser cache
+    webview_data_dir = os.path.join(BASE_PATH, "storage", "webview_profile")
+    os.makedirs(webview_data_dir, exist_ok=True)
+
+    # Start GUI event loop with private_mode=False and persistent storage
+    webview.start(
+        on_window_ready,
+        window,
+        icon=icon_path,
+        debug=False,
+        private_mode=False,
+        storage_path=webview_data_dir
+    )
     sys.exit(0)
 
 if __name__ == "__main__":

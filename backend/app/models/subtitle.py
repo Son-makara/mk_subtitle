@@ -9,7 +9,7 @@ class SubtitleItem(BaseModel):
     end_time: float = Field(0.0, description="End time in seconds")
     text: str = Field("", description="Original subtitle text")
     translated_text: Optional[str] = Field(None, description="Khmer / translated subtitle text")
-    gender: str = Field("Male", description="Voice profile: Male or Female")
+    gender: str = Field("Male", description="Voice profile: Male, Female, Elder_Male, Elder_Female, Child, Deep_Villain")
     audio_status: str = Field("idle", description="idle, generating, ready, error")
     speed: float = Field(1.0, description="Playback / speech speed multiplier")
     speaker: Optional[str] = Field("Narrator", description="Speaker label")
@@ -64,12 +64,30 @@ class TTSBatchRequest(BaseModel):
     class Config:
         extra = "ignore"
 
+class AutoSpeedFitRequest(BaseModel):
+    items: List[SubtitleItem]
+    max_tempo: float = 1.85
+    min_slot_duration: float = 0.4
+
+    class Config:
+        extra = "ignore"
+
 class TranslationRequest(BaseModel):
     items: List[SubtitleItem]
     source_lang: str = "auto"
     target_lang: str = "km"
     provider: str = "google_free" # "google_free", "gemini", or "nllb_offline"
     gemini_api_key: Optional[str] = None
+    dub_fit: bool = True  # AI Dub-Fit timing match optimization
+
+    class Config:
+        extra = "ignore"
+
+class DubFitRequest(BaseModel):
+    items: List[SubtitleItem]
+    target_lang: str = "km"
+    gemini_api_key: Optional[str] = None
+    provider: Optional[str] = "gemini"
 
     class Config:
         extra = "ignore"
@@ -116,6 +134,10 @@ class VideoBurnRequest(BaseModel):
     flip_vertical: bool = False      # Independent Vertical flip (vflip)
     rotate_angle: int = 0            # 0, 90, 180, 270 degrees
     use_amf_gpu: bool = True
+    # Video Canvas & Social Media Aspect Ratio (16:9 Landscape vs 9:16 TikTok / Reels / Shorts)
+    aspect_ratio: Optional[str] = "16:9"  # "16:9" or "9:16"
+
+    # Tool 3: Watermark / Channel Logo
     add_logo_watermark: bool = False
     watermark_custom_path: Optional[str] = None
     watermark_position: str = "top_right"  # "top_right", "top_left", "bottom_right", "bottom_left", "center"
@@ -165,6 +187,9 @@ class STTRequest(BaseModel):
     language: Optional[str] = "auto"
     engine: str = "faster-whisper"  # "faster-whisper" or "whisper"
     auto_translate_to_khmer: bool = True
+    vad_filter: bool = False
+    start_time: Optional[float] = None
+    end_time: Optional[float] = None
 
 
 class VocalSeparationRequest(BaseModel):
@@ -204,9 +229,3 @@ class VideoMirrorRequest(BaseModel):
     class Config:
         extra = "ignore"
 
-class OpenVlcRequest(BaseModel):
-    video_filename: Optional[str] = None
-    subtitles: Optional[List[SubtitleItem]] = None
-
-    class Config:
-        extra = "ignore"

@@ -9,13 +9,14 @@ import subprocess
 import urllib.parse
 import base64
 import httpx
+import time
 from pathlib import Path
 from typing import List, Optional
 from pydantic import BaseModel
 
 from fastapi import FastAPI, UploadFile, File, Form, HTTPException, BackgroundTasks, Body
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
+from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, HTMLResponse
 from fastapi.staticfiles import StaticFiles
 
 from .config import STORAGE_DIR, UPLOADS_DIR, AUDIO_CACHE_DIR, EXPORTS_DIR, FFMPEG_PATH, FFPROBE_PATH, SUBPROCESS_FLAGS
@@ -24,15 +25,16 @@ from .models.subtitle import (
     SubtitleProject,
     TTSGenerateItemRequest,
     TTSBatchRequest,
+    AutoSpeedFitRequest,
     TranslationRequest,
+    DubFitRequest,
     VideoBurnRequest,
     STTRequest,
     VocalSeparationRequest,
     VideoConcatRequest,
     VideoSplitRequest,
     VideoSplitSegment,
-    VideoMirrorRequest,
-    OpenVlcRequest
+    VideoMirrorRequest
 )
 from .services.subtitle_parser import (
     parse_subtitles_auto,
@@ -45,18 +47,26 @@ from .services.tts_engine import (
     get_all_voices,
     generate_speech_for_text,
     generate_batch_tts,
+    auto_speed_fit_batch,
     is_mms_khmer_available
 )
 from .services.translator import (
     translate_batch_gemini,
     translate_batch_google_free,
     translate_batch_nllb_offline,
+    polish_dub_fit_batch,
     is_nllb_available
 )
 from .services.whisper_stt import transcribe_video_whisper
 from .services.vocal_separator import separate_audio_vocals
 from .services.ffmpeg_runner import probe_video, render_and_burn_video, get_render_progress, concat_videos, split_video, render_mirror_video, resolve_video_file
-from .services.image_generator import generate_ai_cover_image, suggest_khmer_titles, extract_and_translate_poster_title
+from .services.image_generator import (
+    generate_ai_cover_image,
+    suggest_khmer_titles,
+    extract_and_translate_poster_title,
+    enhance_prompt_for_image,
+    analyze_poster_vision
+)
 
 app = FastAPI(
     title="mk_subtitle API",
@@ -92,26 +102,55 @@ async def get_system_status():
 
 # ==================== Video & Audio Endpoints ====================
 
-@app.post("/api/upload/video")
-async def upload_video(file: UploadFile = File(...), local_path: Optional[str] = Form(None)):
-    from .services.whisper_stt import register_media_path
-    
-    # If a valid local disk path is provided (e.g. desktop PyWebView file), register it
-    if local_path:
-        local_p = Path(local_path)
-        if local_p.is_file() and local_p.exists():
-            register_media_path(str(local_p))
+def _save_upload_file_fast(upload_file, dest: Path):
+    """High-speed buffered disk writer (4MB buffer) to avoid Windows 64KB I/O throttling"""
+    with open(dest, "wb") as buffer:
+        shutil.copyfileobj(upload_file.file, buffer, length=4 * 1024 * 1024)
 
-    raw_filename = file.filename or "video.mp4"
-    ext = Path(raw_filename).suffix
-    raw_stem = Path(raw_filename).stem
+def _remux_for_web_fast(src: Path, dst: Path) -> bool:
+    """Remuxes non-MP4 / non-AAC containers using FFmpeg stream copy in background thread"""
+    try:
+        remux_cmd = [
+            str(FFMPEG_PATH), "-y",
+            "-i", str(src),
+            "-c:v", "copy",
+            "-c:a", "aac", "-b:a", "192k",
+            "-movflags", "+faststart",
+            str(dst)
+        ]
+        p = subprocess.run(remux_cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, creationflags=SUBPROCESS_FLAGS, timeout=45)
+        return p.returncode == 0 and dst.exists() and dst.stat().st_size > 1000
+    except Exception as ex:
+        print(f"Web remux note: {ex}")
+        return False
+
+@app.post("/api/upload/video")
+async def upload_video(file: Optional[UploadFile] = File(None), local_path: Optional[str] = Form(None)):
+    from .services.whisper_stt import register_media_path
+
+    if local_path and Path(local_path).is_file() and Path(local_path).exists():
+        local_p = Path(local_path)
+        raw_filename = local_p.name
+        ext = local_p.suffix
+        raw_stem = local_p.stem
+    elif file and file.filename:
+        raw_filename = file.filename
+        ext = Path(raw_filename).suffix
+        raw_stem = Path(raw_filename).stem
+    else:
+        raise HTTPException(status_code=400, detail="No video file or valid local path provided")
+
     # Sanitize stem for safe filename embedding
     safe_stem = re.sub(r'[^a-zA-Z0-9_\u4e00-\u9fff\u1780-\u17ff-]', '_', raw_stem)[:40]
     unique_name = f"vid_{uuid.uuid4().hex[:6]}_{safe_stem}{ext}"
     dest_path = UPLOADS_DIR / unique_name
 
-    with open(dest_path, "wb") as buffer:
-        shutil.copyfileobj(file.file, buffer)
+    # If valid local disk path provided, copy directly via OS kernel without slow HTTP memory buffering
+    if local_path and Path(local_path).is_file() and Path(local_path).exists():
+        register_media_path(str(local_p))
+        await asyncio.to_thread(shutil.copy2, str(local_p), str(dest_path))
+    elif file:
+        await asyncio.to_thread(_save_upload_file_fast, file, dest_path)
 
     register_media_path(str(dest_path))
     metadata = await asyncio.to_thread(probe_video, dest_path)
@@ -123,30 +162,19 @@ async def upload_video(file: UploadFile = File(...), local_path: Optional[str] =
     ext_lower = ext.lower()
     audio_codec = (metadata.get("audio_codec") or "").lower()
     needs_remux = ext_lower in [".mkv", ".avi", ".ts", ".flv", ".wmv", ".webm", ".mov"] or audio_codec in ["ac3", "eac3", "dts", "dca", "truehd"]
-    
+
     if needs_remux:
         web_name = f"web_{Path(unique_name).stem}.mp4"
         web_path = UPLOADS_DIR / web_name
-        try:
-            remux_cmd = [
-                str(FFMPEG_PATH), "-y",
-                "-i", str(dest_path),
-                "-c:v", "copy",
-                "-c:a", "aac", "-b:a", "192k",
-                "-movflags", "+faststart",
-                str(web_path)
-            ]
-            p = subprocess.run(remux_cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, creationflags=SUBPROCESS_FLAGS, timeout=35)
-            if p.returncode == 0 and web_path.exists() and web_path.stat().st_size > 1000:
-                web_playable_name = web_name
-                register_media_path(str(web_path))
-        except Exception as ex:
-            print(f"Web remux note: {ex}")
+        remux_ok = await asyncio.to_thread(_remux_for_web_fast, dest_path, web_path)
+        if remux_ok:
+            web_playable_name = web_name
+            register_media_path(str(web_path))
 
     return {
         "filename": unique_name,
         "url": f"/api/video/{web_playable_name}",
-        "name": file.filename,
+        "name": raw_filename,
         "metadata": metadata
     }
 
@@ -368,58 +396,6 @@ async def open_file_location_endpoint(req: dict):
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 
-@app.post("/api/player/open-vlc")
-async def open_vlc_endpoint(req: OpenVlcRequest):
-    """Launches native VLC Media Player with the video and current subtitles"""
-    try:
-        vlc_candidates = [
-            r"C:\Program Files\VideoLAN\VLC\vlc.exe",
-            r"C:\Program Files (x86)\VideoLAN\VLC\vlc.exe",
-            shutil.which("vlc") or ""
-        ]
-        vlc_bin = next((c for c in vlc_candidates if c and os.path.exists(c)), None)
-        if not vlc_bin:
-            return {
-                "status": "not_installed",
-                "message": "VLC Media Player was not found. Please install VLC from https://www.videolan.org/vlc/"
-            }
-
-        # Resolve video path on disk
-        video_path = None
-        if req.video_filename:
-            for d in [UPLOADS_DIR, EXPORTS_DIR]:
-                candidate = d / req.video_filename
-                if candidate.exists() and candidate.is_file():
-                    video_path = candidate
-                    break
-            if not video_path:
-                from .services.whisper_stt import _MEDIA_REGISTRY
-                if req.video_filename in _MEDIA_REGISTRY:
-                    reg_p = Path(_MEDIA_REGISTRY[req.video_filename])
-                    if reg_p.exists():
-                        video_path = reg_p
-
-        if not video_path or not video_path.exists():
-            raise HTTPException(status_code=404, detail="Video file not found on disk.")
-
-        cmd = [vlc_bin, str(video_path)]
-
-        # If subtitles provided, write temporary .srt with UTF-8 BOM so VLC displays Khmer text properly
-        if req.subtitles and len(req.subtitles) > 0:
-            sub_text = export_srt(req.subtitles, use_translated=True)
-            sub_file = AUDIO_CACHE_DIR / f"vlc_{uuid.uuid4().hex[:6]}.srt"
-            with open(sub_file, "w", encoding="utf-8-sig") as f:
-                f.write(sub_text)
-            cmd.append(f"--sub-file={str(sub_file)}")
-
-        subprocess.Popen(cmd)
-        return {
-            "status": "success",
-            "message": "Opened video in VLC Media Player"
-        }
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
-
 # ==================== Storage Management & Purging ====================
 
 @app.get("/api/storage/usage")
@@ -530,7 +506,10 @@ async def transcribe_audio(req: STTRequest):
             video_filename=req.video_filename,
             model_size=req.model_size,
             language=req.language,
-            engine=getattr(req, "engine", "faster-whisper") or "faster-whisper"
+            engine=getattr(req, "engine", "faster-whisper") or "faster-whisper",
+            vad_filter=getattr(req, "vad_filter", False),
+            start_time=getattr(req, "start_time", None),
+            end_time=getattr(req, "end_time", None)
         )
         
         # If auto-translate to Khmer is requested, translate batch
@@ -578,29 +557,47 @@ async def get_offline_status():
 @app.post("/api/translate")
 async def translate_subtitles(req: TranslationRequest):
     try:
+        dub_fit_enabled = getattr(req, "dub_fit", True)
         if req.provider == "gemini":
             translated = await translate_batch_gemini(
                 req.items,
                 source_lang=req.source_lang,
                 target_lang=req.target_lang,
-                api_key=resolve_gemini_api_key(req.gemini_api_key)
+                api_key=resolve_gemini_api_key(req.gemini_api_key),
+                dub_fit=dub_fit_enabled
             )
         elif req.provider in ["nllb", "nllb_offline", "offline"]:
             translated = await translate_batch_nllb_offline(
                 req.items,
                 source_lang=req.source_lang,
-                target_lang=req.target_lang
+                target_lang=req.target_lang,
+                dub_fit=dub_fit_enabled
             )
         else:
             translated = await translate_batch_google_free(
                 req.items,
                 source_lang=req.source_lang,
-                target_lang=req.target_lang
+                target_lang=req.target_lang,
+                dub_fit=dub_fit_enabled
             )
         return {"items": translated}
     except Exception as e:
         print(f"Translation API error: {e}")
         raise HTTPException(status_code=500, detail=f"Translation failed: {str(e)}")
+
+@app.post("/api/translate/dub-fit")
+async def dub_fit_subtitles_endpoint(req: DubFitRequest):
+    """Refines and condenses Khmer translations to strictly fit character speech timing (Dub-Fit)."""
+    try:
+        polished = await polish_dub_fit_batch(
+            req.items,
+            target_lang=req.target_lang,
+            api_key=resolve_gemini_api_key(req.gemini_api_key)
+        )
+        return {"items": polished}
+    except Exception as e:
+        print(f"Dub-Fit polish API error: {e}")
+        raise HTTPException(status_code=500, detail=f"Dub-Fit polish failed: {str(e)}")
 
 # ==================== Text-to-Speech (Edge-TTS & Meta MMS Offline) ====================
 
@@ -624,6 +621,7 @@ async def tts_single_item(req: TTSGenerateItemRequest):
             volume=req.volume,
             target_duration=req.target_duration,
             auto_fit=req.auto_fit,
+            custom_speed=getattr(req, "speed", None),
             engine=getattr(req, "engine", "edge-tts") or "edge-tts",
             gender=req.gender or "Female"
         )
@@ -649,6 +647,20 @@ async def tts_batch(req: TTSBatchRequest):
         return {"items": updated_items}
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Batch TTS error: {str(e)}")
+
+@app.post("/api/tts/auto-speed-fit")
+async def auto_speed_fit_endpoint(req: AutoSpeedFitRequest):
+    """Time-stretches audio clips that exceed their subtitle slots using pitch-preserved atempo."""
+    try:
+        updated = await auto_speed_fit_batch(
+            req.items,
+            max_tempo=req.max_tempo,
+            min_slot_duration=req.min_slot_duration
+        )
+        return {"items": updated}
+    except Exception as e:
+        print(f"Auto speed fit API error: {e}")
+        raise HTTPException(status_code=500, detail=f"Auto speed fit failed: {str(e)}")
 
 # ==================== System & Local PC Fonts ====================
 
@@ -764,13 +776,22 @@ def save_app_settings(settings: dict):
         print(f"Error saving settings: {e}")
 
 def resolve_gemini_api_key(req_key: Optional[str] = None) -> Optional[str]:
-    if req_key and req_key.strip():
-        return req_key.strip()
+    return resolve_key("gemini_api_key", req_key)
+
+def resolve_key(name: str, req_val: Optional[str] = None) -> Optional[str]:
+    if req_val and req_val.strip():
+        return req_val.strip()
     settings = get_app_settings()
-    saved = settings.get("gemini_api_key")
+    saved = settings.get(name)
     if saved and saved.strip():
         return saved.strip()
-    return os.getenv("GEMINI_API_KEY")
+    # Check if Google account is connected for Gemini
+    if name == "gemini_api_key":
+        g_acc = settings.get("google_account", {})
+        if g_acc.get("connected") and g_acc.get("access_token"):
+            return g_acc.get("access_token")
+    env_name = name.upper()
+    return os.getenv(env_name)
 
 class SaveGeminiKeyRequest(BaseModel):
     api_key: str
@@ -838,6 +859,208 @@ async def save_gemini_key_endpoint(req: SaveGeminiKeyRequest):
         "message": f"Google Gemini Verified! Found {len(active_models)} active models."
     }
 
+
+# ==================== Studio Tools Persistent Settings ====================
+
+@app.get("/api/settings/studio")
+async def get_studio_settings_endpoint():
+    """Returns persistent studio tool configurations (Delogo, Watermark, Mirror, Ducking, Style)."""
+    settings = get_app_settings()
+    return settings.get("studio_settings", {})
+
+@app.post("/api/settings/studio")
+async def save_studio_settings_endpoint(req: dict = Body(...)):
+    """Persists studio tool configurations to settings.json so they survive app restarts and reboots."""
+    if not isinstance(req, dict):
+        raise HTTPException(status_code=400, detail="Invalid settings format")
+    settings = get_app_settings()
+    current_studio = settings.get("studio_settings", {})
+    current_studio.update(req)
+    settings["studio_settings"] = current_studio
+    save_app_settings(settings)
+    return {"status": "saved", "settings": current_studio}
+
+
+# ==================== Google Account OAuth 2.0 Integration ====================
+
+class GoogleOAuthConfigRequest(BaseModel):
+    client_id: str
+    client_secret: str
+
+@app.get("/api/auth/google/status")
+async def get_google_auth_status_endpoint():
+    """Returns the current connection status of Google Account."""
+    settings = get_app_settings()
+    acc = settings.get("google_account", {})
+    client_id = settings.get("google_client_id") or os.getenv("GOOGLE_CLIENT_ID")
+    return {
+        "connected": bool(acc.get("connected")),
+        "has_client_config": bool(client_id),
+        "email": acc.get("email"),
+        "name": acc.get("name"),
+        "picture": acc.get("picture"),
+        "connected_at": acc.get("connected_at")
+    }
+
+@app.post("/api/auth/google/config")
+async def save_google_oauth_config_endpoint(req: GoogleOAuthConfigRequest):
+    """Saves Google OAuth Client ID & Secret to settings."""
+    settings = get_app_settings()
+    settings["google_client_id"] = (req.client_id or "").strip()
+    settings["google_client_secret"] = (req.client_secret or "").strip()
+    save_app_settings(settings)
+    return {"status": "success", "has_client_config": True}
+
+@app.get("/api/auth/google/login")
+async def google_login_endpoint():
+    """Generates the Google OAuth 2.0 authorization URL."""
+    settings = get_app_settings()
+    client_id = settings.get("google_client_id") or os.getenv("GOOGLE_CLIENT_ID")
+    if not client_id:
+        return {
+            "status": "needs_config",
+            "message": "Google Client ID is not configured yet. Please enter your Client ID first."
+        }
+
+    redirect_uri = "http://127.0.0.1:8800/api/auth/google/callback"
+    scopes = "openid email profile"
+    auth_url = (
+        f"https://accounts.google.com/o/oauth2/v2/auth?"
+        f"client_id={urllib.parse.quote(client_id)}&"
+        f"redirect_uri={urllib.parse.quote(redirect_uri)}&"
+        f"response_type=code&"
+        f"scope={urllib.parse.quote(scopes)}&"
+        f"access_type=offline&"
+        f"prompt=consent"
+    )
+    return {"status": "ok", "auth_url": auth_url}
+
+@app.post("/api/auth/google/open-browser")
+async def google_open_browser_endpoint():
+    """Opens Google OAuth in the user's default system web browser (Chrome/Edge)."""
+    settings = get_app_settings()
+    client_id = settings.get("google_client_id") or os.getenv("GOOGLE_CLIENT_ID")
+    if not client_id:
+        return {
+            "status": "needs_config",
+            "message": "Google Client ID is not configured yet. Please enter your Client ID first."
+        }
+
+    redirect_uri = "http://127.0.0.1:8800/api/auth/google/callback"
+    scopes = "openid email profile"
+    auth_url = (
+        f"https://accounts.google.com/o/oauth2/v2/auth?"
+        f"client_id={urllib.parse.quote(client_id)}&"
+        f"redirect_uri={urllib.parse.quote(redirect_uri)}&"
+        f"response_type=code&"
+        f"scope={urllib.parse.quote(scopes)}&"
+        f"access_type=offline&"
+        f"prompt=consent"
+    )
+    import webbrowser
+    try:
+        webbrowser.open(auth_url)
+        opened = True
+    except Exception as e:
+        print(f"Notice: webbrowser open: {e}")
+        opened = False
+    return {"status": "ok", "auth_url": auth_url, "opened": opened}
+
+@app.get("/api/auth/google/callback")
+async def google_auth_callback_endpoint(code: Optional[str] = None, error: Optional[str] = None):
+    """Handles Google OAuth redirect, exchanges code for access tokens & profile info."""
+    if error:
+        return HTMLResponse(
+            f"<html><body style='background:#0f172a;color:#ef4444;font-family:sans-serif;text-align:center;padding:50px;'>"
+            f"<h2>Google Authorization Cancelled</h2><p>{error}</p>"
+            f"<script>setTimeout(() => window.close(), 3000);</script></body></html>"
+        )
+    if not code:
+        return HTMLResponse("<html><body><h3>Authorization code missing</h3></body></html>")
+
+    settings = get_app_settings()
+    client_id = settings.get("google_client_id") or os.getenv("GOOGLE_CLIENT_ID")
+    client_secret = settings.get("google_client_secret") or os.getenv("GOOGLE_CLIENT_SECRET")
+    redirect_uri = "http://127.0.0.1:8800/api/auth/google/callback"
+
+    try:
+        async with httpx.AsyncClient(timeout=20.0) as client:
+            token_res = await client.post(
+                "https://oauth2.googleapis.com/token",
+                data={
+                    "code": code,
+                    "client_id": client_id,
+                    "client_secret": client_secret,
+                    "redirect_uri": redirect_uri,
+                    "grant_type": "authorization_code"
+                }
+            )
+            if token_res.status_code != 200:
+                return HTMLResponse(
+                    f"<html><body style='background:#0f172a;color:#ef4444;font-family:sans-serif;text-align:center;padding:50px;'>"
+                    f"<h2>Failed to exchange Google token</h2><p>{token_res.text}</p></body></html>"
+                )
+            token_data = token_res.json()
+            access_token = token_data.get("access_token")
+            refresh_token = token_data.get("refresh_token")
+
+            user_res = await client.get(
+                "https://www.googleapis.com/oauth2/v2/userinfo",
+                headers={"Authorization": f"Bearer {access_token}"}
+            )
+            user_data = user_res.json() if user_res.status_code == 200 else {}
+
+        user_email = user_data.get("email", "Google User")
+        settings["google_account"] = {
+            "connected": True,
+            "email": user_email,
+            "name": user_data.get("name", "Google Account"),
+            "picture": user_data.get("picture"),
+            "access_token": access_token,
+            "refresh_token": refresh_token,
+            "connected_at": time.strftime("%Y-%m-%d %H:%M:%S")
+        }
+        save_app_settings(settings)
+
+        return HTMLResponse(
+            f"""<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <title>Google Connected - MK Movie Studio</title>
+</head>
+<body style="background:#0b0f19;color:#ffffff;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;display:flex;align-items:center;justify-content:center;height:100vh;margin:0;">
+  <div style="background:#1e293b;border:1.5px solid #10b981;border-radius:16px;padding:36px;max-width:440px;text-align:center;box-shadow:0 20px 50px rgba(0,0,0,0.6);">
+    <div style="width:54px;height:54px;border-radius:50%;background:rgba(16,185,129,0.15);border:2px solid #10b981;display:flex;align-items:center;justify-content:center;margin:0 auto 16px auto;font-size:26px;color:#10b981;">
+      ✓
+    </div>
+    <h2 style="color:#34d399;margin:0 0 10px 0;">Google Account Connected!</h2>
+    <p style="color:#e2e8f0;font-size:14px;margin:0 0 8px 0;">បានភ្ជាប់គណនី Google <b>{user_email}</b> ជាមួយ MK Movie Studio ដោយជោគជ័យ!</p>
+    <p style="color:#94a3b8;font-size:12px;margin:0 0 20px 0;">អ្នកអាចត្រឡប់ទៅកាន់កម្មវិធី MK Movie Studio វិញបានហើយ។</p>
+    <button onclick="window.close()" style="background:#2563eb;color:#fff;border:none;padding:10px 24px;border-radius:8px;font-weight:700;cursor:pointer;">
+      បិទផ្ទាំងនេះ (Close Window)
+    </button>
+  </div>
+  <script>
+    if (window.opener) {{
+      try {{ window.opener.postMessage({{ type: 'GOOGLE_AUTH_SUCCESS', email: '{user_email}' }}, '*'); }} catch(e){{}}
+    }}
+    setTimeout(() => {{ try {{ window.close(); }} catch(e){{}} }}, 2500);
+  </script>
+</body>
+</html>"""
+        )
+    except Exception as e:
+        return HTMLResponse(f"<html><body style='background:#0f172a;color:#ef4444;padding:40px;'><h3>OAuth Error: {str(e)}</h3></body></html>")
+
+@app.post("/api/auth/google/disconnect")
+async def google_disconnect_endpoint():
+    """Disconnects Google Account and removes stored tokens."""
+    settings = get_app_settings()
+    settings.pop("google_account", None)
+    save_app_settings(settings)
+    return {"status": "disconnected", "connected": False}
+
 @app.delete("/api/settings/gemini-key")
 async def delete_gemini_key_endpoint():
     """Disconnects and removes the stored Google Gemini key."""
@@ -852,27 +1075,76 @@ class ThumbnailAiGenerateRequest(BaseModel):
     prompt: str
     aspect_ratio: str = "16:9"
     style: str = "cinematic"
+    provider: str = "free_flux"
     gemini_api_key: Optional[str] = None
+    openai_api_key: Optional[str] = None
+    xai_api_key: Optional[str] = None
+    anthropic_api_key: Optional[str] = None
+    deepseek_api_key: Optional[str] = None
     reference_image_b64: Optional[str] = None
 
-class ThumbnailAiSuggestTitlesRequest(BaseModel):
+class ThumbnailAiEnhancePromptRequest(BaseModel):
     prompt: str
+    style: str = "cinematic"
+    provider: str = "free_flux"
     gemini_api_key: Optional[str] = None
+
+@app.post("/api/thumbnail/ai-enhance-prompt")
+async def ai_enhance_prompt_endpoint(req: ThumbnailAiEnhancePromptRequest):
+    """Enriches and translates image prompts into cinematic visual descriptions."""
+    try:
+        enhanced = await enhance_prompt_for_image(
+            prompt=req.prompt,
+            style=req.style,
+            provider=req.provider,
+            gemini_api_key=resolve_key("gemini_api_key", req.gemini_api_key)
+        )
+        return {"prompt": enhanced}
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+class ThumbnailAiMatchPosterRequest(BaseModel):
+    reference_image_b64: str
+    gemini_api_key: Optional[str] = None
+    openai_api_key: Optional[str] = None
+
+@app.post("/api/thumbnail/ai-match-poster")
+async def ai_match_poster_endpoint(req: ThumbnailAiMatchPosterRequest):
+    """Scans and reverse-engineers a movie poster image into an accurate visual prompt."""
+    try:
+        result = await analyze_poster_vision(
+            reference_image_b64=req.reference_image_b64,
+            gemini_api_key=resolve_key("gemini_api_key", req.gemini_api_key),
+            openai_api_key=resolve_key("openai_api_key", req.openai_api_key)
+        )
+        return result
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
 
 @app.post("/api/thumbnail/ai-generate")
 async def ai_generate_thumbnail_endpoint(req: ThumbnailAiGenerateRequest):
-    """Generates an AI background cover using Free SANA/Pollinations or Google Imagen 3 with optional reference image."""
+    """Generates an AI background cover using Gemini, ChatGPT, Grok, Claude, DeepSeek, or Free AI (FLUX, SDXL, SANA, Anime)."""
     try:
         result = await generate_ai_cover_image(
             prompt=req.prompt,
             aspect_ratio=req.aspect_ratio,
             style=req.style,
-            gemini_api_key=resolve_gemini_api_key(req.gemini_api_key),
+            provider=req.provider,
+            gemini_api_key=resolve_key("gemini_api_key", req.gemini_api_key),
+            openai_api_key=resolve_key("openai_api_key", req.openai_api_key),
+            xai_api_key=resolve_key("xai_api_key", req.xai_api_key),
+            anthropic_api_key=resolve_key("anthropic_api_key", req.anthropic_api_key),
+            deepseek_api_key=resolve_key("deepseek_api_key", req.deepseek_api_key),
             reference_image_b64=req.reference_image_b64
         )
         return result
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
+
+class ThumbnailAiSuggestTitlesRequest(BaseModel):
+    prompt: str
+    gemini_api_key: Optional[str] = None
 
 @app.post("/api/thumbnail/ai-suggest-titles")
 async def ai_suggest_titles_endpoint(req: ThumbnailAiSuggestTitlesRequest):

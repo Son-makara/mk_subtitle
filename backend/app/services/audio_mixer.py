@@ -85,22 +85,7 @@ def _mix_audio_numpy(audio_items, final_duration: float, output_path: Path, targ
             start_idx = int(start_sec * target_sr)
             max_len = len(clip)
 
-            # Strict Lip-Sync & Anti-Overlap Trimming:
-            # If the next clip starts before this clip finishes, trim this clip with a smooth 40ms fade-out
-            # so Character 2's voice starts on time and Character 1 never speaks over Character 2.
-            if i < len(sorted_items) - 1:
-                next_start_sec = sorted_items[i + 1][0]
-                if next_start_sec > start_sec:
-                    allowed_samples = int((next_start_sec - start_sec) * target_sr)
-                    if allowed_samples < max_len:
-                        max_len = allowed_samples
-                        # Smooth 40ms fade-out to prevent any pop/click artifact
-                        fade_len = min(int(0.04 * target_sr), max_len)
-                        if fade_len > 0:
-                            fade_curve = np.linspace(1.0, 0.0, fade_len, dtype=np.float32)
-                            clip[max_len - fade_len:max_len, 0] *= fade_curve
-                            clip[max_len - fade_len:max_len, 1] *= fade_curve
-
+            # Never artificially truncate speech mid-sentence; allow full voice completion
             end_idx = min(start_idx + max_len, total_samples)
             actual_len = end_idx - start_idx
             if actual_len > 0:
