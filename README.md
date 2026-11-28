@@ -1,7 +1,7 @@
 # MK Movie - Subtitle & Dubbing Studio
 
 > **Khmer AI Subtitle, Dubbing & Video Hard-Sub Studio**  
-> An all-in-one desktop and web application for automated video transcription (OpenAI Whisper & faster-whisper), AI translation to Khmer (Google Translate & Gemini 2.5/3.0 Flash), pitch-matched Edge-TTS voice dubbing, vocal separation (UVR AI), 1-click 1080p frame capture for Photoshop/Canva, custom watermark branding, and hardware-accelerated (AMD AMF / NVIDIA NVENC / CPU) multi-episode batch video rendering.
+> An all-in-one desktop and web application for automated video transcription (OpenAI Whisper & faster-whisper), AI translation to Khmer (Google Translate & Gemini 2.5/3.0 Flash), pitch-matched Edge-TTS multi-character voice dubbing, vocal separation (UVR AI), interactive timeline range STT selection, CapCut-style studio effects (interactive delogo/blur box, anti-copyright mirror & zoom, episode badges, dynamic watermarks), and hardware-accelerated (AMD AMF / NVIDIA NVENC / CPU) multi-episode batch video rendering.
 
 ---
 
@@ -43,10 +43,11 @@ Once `setup.bat` finishes, every feature in the studio is fully operational:
 | Feature / Tool | Status After `setup.bat` | Hardware Acceleration |
 | :--- | :--- | :--- |
 | **🎙️ Speech-to-Text (STT)** | **Ready** — OpenAI Whisper & faster-whisper with Silero VAD | NVIDIA CUDA (4x speedup) or CPU INT8 |
+| **🎯 Timeline Range STT** | **Ready** — Select missed speech with `Shift + Drag` | Instant Segment Extraction & Transcription |
 | **🌐 Translation to Khmer** | **Ready** — 100% Free Google Translate + Google Gemini Flash API | Cloud API (Instant) |
-| **🗣️ Khmer Voice Dubbing** | **Ready** — Microsoft Edge-TTS Neural voices (`Piseth` & `Sreymom`) | Auto Lip-Sync Time-Stretching |
+| **🗣️ Multi-Character Dubbing**| **Ready** — Edge-TTS Neural voices (`Piseth`, `Sreymom`, Elder, Child, Villain) | Auto Lip-Sync & Pitch-Preserved Speed Fit |
 | **🎵 UVR Vocal Separation** | **Ready** — MDX-Net AI Vocal & Background Music isolation | AI-Edge LiteRT / TFLite engine |
-| **📸 1-Click Frame Capture** | **Ready** — 1080p/4K frame snapshot + auto-copy to Clipboard | Web Canvas & Clipboard API |
+| **🎛️ CapCut Studio Tools** | **Ready** — Interactive Delogo Blur, Anti-Copyright, Ep Badges, Watermark | Real-time Video Canvas & GPU Burning |
 | **🎬 Video Hardsub Burning** | **Ready** — High-speed video rendering with custom watermark & styles | AMD AMF (`h264_amf`) / NVIDIA NVENC / CPU |
 | **🎞️ Batch Concat Demuxer** | **Ready** — Multi-episode merging without re-encoding in seconds | FFmpeg Stream Copy |
 | **🖥️ Desktop Application** | **Ready** — Lightweight native Windows window with splash screen | Microsoft Edge WebView2 |
@@ -114,31 +115,76 @@ MK_DEBUG=True
 
 ---
 
-## 🌟 Studio Features & Workflow Flowchart
+## 🌟 Studio Core Architecture & Workflow Flowchart
 
 ```mermaid
-graph LR
-    A["1. Upload Video\n(MP4, MKV, MOV)"] --> B["2. AI Whisper STT\n(Voice-to-Text)"]
-    B --> C["3. Gender Detection\n(Male vs Female F0 pitch)"]
-    C --> D["4. AI Translation\n(Khmer, English, etc.)"]
-    D --> E["5. Edge-TTS Dubbing\n(Auto Speed Stretch)"]
-    E --> F["6. Timeline Synchronizer\n(Waveform & Subtitle Table)"]
-    F --> G["7. Export / Hardsub\n(Burn Subtitles / MP4 / SRT)"]
-    A -.-> H["📸 1-Click Frame Capture\n(Auto-Copy for Photoshop/Canva)"]
+graph TD
+    A["1. Multi-Video Queue\n(MP4, MKV, MOV Batch)"] --> B["2. AI Whisper STT\n(faster-whisper / Silero VAD)"]
+    B --> C["3. F0 Vocal Pitch Classification\n(Male vs Female vs Personas)"]
+    C --> D["4. AI Khmer Translation\n(Google Free / Gemini Flash API)"]
+    D --> E["5. AI Dub-Fit & Speed-Stretch\n(Lip-Sync & Timing Optimization)"]
+    E --> F["6. Microsoft Edge-TTS Dubbing\n(Piseth, Sreymom, Elder, Child, Villain)"]
+    F --> G["7. Interactive Timeline Studio\n(Waveforms, Ripple Align, Range STT)"]
+    G --> H["8. CapCut-Style Studio Effects\n(Delogo Blur, Watermark, Badges, Mirror)"]
+    H --> I["9. High-Speed Video Rendering\n(AMD AMF GPU / NVENC / CPU)"]
 ```
 
-| Feature | Description |
+---
+
+## 🚀 Key Features & Studio Toolsets
+
+### 1. 🎯 Timeline Range Selection & Targeted STT
+- **Shift + Mouse Drag**: Hold `Shift` and drag across any section of the timeline where speech was missed or skipped to select a precise timeframe `[startTime, endTime]`.
+- **`🎯 Range STT` Tool**: Toggle range selection mode with one click to select ranges using only the mouse.
+- **Floating Range Action Bar**:
+  - `🎙️ Transcribe STT`: Automatically cuts the audio segment, runs Whisper, translates to Khmer, and inserts new subtitle lines into the timeline.
+  - `➕ Add Line`: Creates an empty subtitle block spanning the selected duration.
+  - `Play`: Immediately jumps playhead to preview the selected audio slice.
+  - **Draggable Boundary Handles**: Drag the left or right edges to fine-tune start/end timestamps down to milliseconds.
+  - `🎙️ STT Line`: One-click re-transcribe for individual selected subtitle blocks.
+
+### 2. 🎛️ CapCut-Style Unified Studio Tools Panel
+Integrated directly beneath the video player with persistent auto-saving (`/api/settings/studio`):
+- **🔲 Blur Box (Interactive Delogo)**: Drag-and-drop on-screen blur box to conceal foreign TV station watermarks. Supports Rectangle, Rounded Box, and Oval shapes with adjustable blur strength and borders.
+- **🏷️ Watermark Branding**: Add custom logo images or styled channel text with opacity, positioning, and **Auto-Move Mode** (shifts positions every X seconds to bypass platform copyright fingerprinting).
+- **🪞 Mirror & Shield Protection**: Horizontal flip, vertical flip, degree rotation, subtle zoom (e.g. 1.03x), and video speed adjustment to avoid copyright strikes.
+- **🔊 Audio & BGM Ducking**: Dynamic audio ducking that automatically softens background music when dubbed Khmer speech plays, plus custom MP3/WAV background music track support.
+- **🎨 Subtitle Style Presets**: 1-click styles (⭐ Yellow, ⬛ Box Dark, ⚪ White, ⚡ Anime, 🏆 Gold, 🩸 Red), font size slider, and vertical position offset.
+- **🎬 Episode Badges**: Automatic episode overlay badges (e.g. `ភាគទី 01` / `EP 01`) with styled modern pills, cinema badges, and position anchors.
+- **⚡ Tools & GPU Engine**: Switch instantly between **⚡ AMD AMF Hardware GPU Acceleration (`h264_amf`)** and **🖥️ CPU Software Encoding (`libx264`)**.
+
+### 3. 👥 Series Cast Manager & Multi-Character Dubbing
+- **🎭 Character Personas**: Assign roles to characters across episodes:
+  - 👨 `Piseth` (Male Lead / Narrator)
+  - 👩 `Sreymom` (Female Lead)
+  - 👴 `Elder Male` (លោកតា / Wise Elder)
+  - 👵 `Elder Female` (យាយចាស់ / Matriarch)
+  - 🧒 `Child` (ក្មេងប្រុស / Youth)
+  - 🦹 `Deep Villain` (តួអង្គកាច / Antagonist)
+- **Cast Manager Modal**: Store character profiles in local storage for recurring multi-episode series.
+
+### 4. ⚡ Audio Timing, Lip-Sync & Dub-Fit Engine
+- **⚡ AI Dub-Fit Polish**: Re-phrases and condenses Khmer translations to match the exact duration of the original on-screen dialogue without sentence clipping.
+- **🎯 Strict Lip-Sync**: Snaps all dubbed audio start times to align with character mouth movements on screen.
+- **⚡ Auto Speed-Stretch Fit**: Calculates exact tempo multipliers to fit speech inside tight dialogue slots with zero pitch distortion.
+- **⚠️ Overlaps & Ripple Align**: Detects speech collisions and auto-ripples downstream lines to prevent overlapping speech.
+- **Auto-Merge Same Speaker Dialogue**: Automatically combines consecutive short lines spoken by the same character.
+
+### 5. ⌨️ Pro-Studio Keyboard Shortcuts
+
+| Shortcut | Action |
 | :--- | :--- |
-| **⚡ faster-whisper (CTranslate2)** | Ultra-fast STT engine with **4x speedup**, INT8 CPU/CUDA acceleration, Silero VAD filtering, and seamless OpenAI Whisper fallback. |
-| **📸 1-Click Frame Capture** | Dedicated `📸 ថតប្លង់ (Capture)` button on video player. Instantly captures native high-res 1080p/4K PNG frames and copies them to the OS clipboard for quick `Ctrl + V` pasting into Photoshop or Canva. |
-| **🎛️ Smart BGM Auto-Ducking** | Dynamic FFmpeg sidechain compression that smoothly lowers background music/audio during speech and automatically restores full volume during pauses. |
-| **👥 Voice Gender Classification** | Analyzes fundamental vocal pitch (F0) to assign lines to **Male** or **Female** speakers automatically. |
-| **🌐 Free & Gemini Translation** | Translate subtitles instantly across 50+ languages with rate-limiting safety, plus optional Gemini AI Vision for foreign movie title translations. |
-| **🗣️ Multi-Voice Edge-TTS** | High quality neural TTS dubbing with automatic audio time-stretching so speech matches the duration of each subtitle line. |
-| **⏱️ Interactive Timeline** | Precision subtitle synchronization, waveform view, drag-to-resize, and split/merge lines. |
-| **🎞️ Hardsub Video Rendering** | Fast FFmpeg video encoding with customizable subtitle styling (font size, colors, outlines, bottom/top placement, AMD AMF & NVIDIA NVENC). |
-| **📁 Universal Export & Save** | Export to `.srt`, `.vtt`, `.ass`, `.txt`, standalone dubbed `.mp3`, or hardsubbed `.mp4` with native Save As dialogs. |
-| **🧹 1-Click Storage Purge** | In-app disk usage tracker in Workspace Tools with a 1-click **Purge** button to keep your drive clean from temporary video uploads. |
+| **`Space`** | Play / Pause Video & Timeline |
+| **`Arrow Left / Right`** | Step 0.1s backward / forward (`Shift` for 1.0s) |
+| **`Ctrl + Mouse Wheel`** | Smooth Zoom Timeline (100% to 800%) |
+| **`Shift + Mouse Drag`** | Select Timeline Range for Whisper STT |
+| **`Ctrl + Enter`** | Add New Subtitle Line at Current Playhead |
+| **`Ctrl + M`** | Merge Selected Subtitle Lines |
+| **`Ctrl + T`** | Translate Subtitles to Khmer |
+| **`Ctrl + E`** | One-Click Render Video (AMF GPU / CPU) |
+| **`Ctrl + Space`** | Preview Audio of Selected Subtitle Line |
+| **`L`** | Toggle Continuous Loop Playback for Selected Line |
+| **`F`** | Toggle Fullscreen Video Player |
 
 ---
 
@@ -157,16 +203,16 @@ mk_subtitle/
 │   │   ├── config.py             # System paths, storage & FFmpeg discovery
 │   │   ├── models/               # Pydantic schemas (subtitles, requests)
 │   │   └── services/
-│   │       ├── whisper_stt.py    # OpenAI Whisper & faster-whisper speech-to-text
+│   │       ├── whisper_stt.py    # OpenAI Whisper & faster-whisper with range STT
 │   │       ├── translator.py     # Gemini & Google Translate services
-│   │       ├── tts_engine.py     # Microsoft Edge-TTS Khmer synthesis
+│   │       ├── tts_engine.py     # Edge-TTS multi-voice synthesis & pitch shifting
+│   │       ├── audio_mixer.py    # BGM auto-ducking & vocal mixing
 │   │       ├── vocal_separator.py# UVR vocal & BGM isolation
-│   │       ├── image_generator.py# Gemini Vision poster translation
-│   │       └── ffmpeg_runner.py  # Hard-sub burning, AMF encoder & concat
+│   │       └── ffmpeg_runner.py  # Hard-sub burning, delogo blur, AMF GPU encoder
 ├── frontend/
 │   ├── src/
-│   │   ├── components/           # UI components (Timeline, Queue, ExportModal, SettingsModal)
-│   │   ├── utils/                # Time formatting, file downloader & theme helpers
+│   │   ├── components/           # UI components (Timeline, Queue, ExportModal, CastManagerModal)
+│   │   ├── utils/                # Time formatting, audio aligner & theme helpers
 │   │   ├── App.jsx               # Main React Studio layout & state
 │   │   └── main.jsx              # React DOM entry
 │   ├── dist/                     # Compiled production UI bundle (served by backend)
