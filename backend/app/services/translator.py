@@ -201,10 +201,11 @@ async def translate_batch_gemini(
     source_lang: str = "auto",
     target_lang: str = "km",
     api_key: Optional[str] = None,
-    dub_fit: bool = True
+    dub_fit: bool = True,
+    **kwargs
 ) -> List[SubtitleItem]:
     """Translates a batch of subtitle items with Gemini with Dub-Fit Lip-Sync timing awareness"""
-    key = api_key or os.getenv("GEMINI_API_KEY")
+    key = api_key or kwargs.get("gemini_api_key") or os.getenv("GEMINI_API_KEY")
     if not key:
         # Fallback to free Google Translate
         return await translate_batch_google_free(items, source_lang, target_lang, dub_fit=dub_fit)

@@ -38,7 +38,9 @@ import {
   Eye,
   Tag,
   FlipHorizontal,
-  Smartphone
+  Smartphone,
+  ScanText,
+  ChevronDown
 } from 'lucide-react';
 
 import SubtitleDataTable from './components/SubtitleDataTable';
@@ -50,6 +52,8 @@ import { downloadFile, openFileLocation } from './utils/file_downloader';
 import SettingsModal from './components/SettingsModal';
 import ShortcutsModal from './components/ShortcutsModal';
 import VideoQueueSidebar from './components/VideoQueueSidebar';
+import AudioMixerModal from './components/AudioMixerModal';
+import HardsubOcrModal from './components/HardsubOcrModal';
 import { formatTime } from './utils/time_formatter';
 import { getStoredTheme, getStoredAccent, applyTheme } from './utils/theme';
 import { autoFixAudioOverlaps, resetAudioAlignment } from './utils/audio_aligner';
@@ -399,6 +403,13 @@ export default function App() {
   const [burnResult, setBurnResult] = useState(null);
   const [settingsModalOpen, setSettingsModalOpen] = useState(false);
   const [shortcutsModalOpen, setShortcutsModalOpen] = useState(false);
+  const [audioMixerModalOpen, setAudioMixerModalOpen] = useState(false);
+  const [hardsubOcrModalOpen, setHardsubOcrModalOpen] = useState(false);
+  const [ocrTargetRange, setOcrTargetRange] = useState(null);
+  const [renderDropdownOpen, setRenderDropdownOpen] = useState(false);
+  const renderDropdownRef = useRef(null);
+  const [panelRenderDropdownOpen, setPanelRenderDropdownOpen] = useState(false);
+  const panelRenderDropdownRef = useRef(null);
 
   // Subtitle custom styling & position settings (Persisted)
   const [subSettings, setSubSettings] = useState(() => {
@@ -474,6 +485,24 @@ export default function App() {
     } catch (e) { }
     return 'blur';
   });
+
+  // Close Render Dropdown menu when clicking outside
+  useEffect(() => {
+    const handleOutsideClick = (e) => {
+      if (renderDropdownRef.current && !renderDropdownRef.current.contains(e.target)) {
+        setRenderDropdownOpen(false);
+      }
+      if (panelRenderDropdownRef.current && !panelRenderDropdownRef.current.contains(e.target)) {
+        setPanelRenderDropdownOpen(false);
+      }
+    };
+    if (renderDropdownOpen || panelRenderDropdownOpen) {
+      document.addEventListener('mousedown', handleOutsideClick);
+    }
+    return () => {
+      document.removeEventListener('mousedown', handleOutsideClick);
+    };
+  }, [renderDropdownOpen, panelRenderDropdownOpen]);
 
   // Load persistent studio tool settings from server disk on startup
   useEffect(() => {
@@ -1257,14 +1286,18 @@ export default function App() {
       burn_subtitles: isCustomObject?.burn_subtitles !== undefined ? isCustomObject.burn_subtitles : (subSettings.subtitleMode !== 'none'),
       use_translation: isCustomObject?.use_translation !== undefined ? isCustomObject.use_translation : (subSettings.subtitleMode === 'khmer'),
       include_dubbing: isCustomObject?.include_dubbing !== undefined ? isCustomObject.include_dubbing : true,
-      mute_original_audio: isCustomObject?.mute_original_audio !== undefined ? isCustomObject.mute_original_audio : true,
+      mute_original_audio: isCustomObject?.mute_original_audio !== undefined
+        ? Boolean(isCustomObject.mute_original_audio)
+        : (subSettings.muteOriginalAudio !== undefined ? Boolean(subSettings.muteOriginalAudio) : false),
       add_logo_watermark: isCustomObject?.add_logo_watermark !== undefined ? Boolean(isCustomObject.add_logo_watermark) : Boolean(subSettings.addLogoWatermark),
       watermark_custom_path: isCustomObject?.watermark_custom_path || null,
       watermark_position: isCustomObject?.watermark_position || subSettings.watermarkPosition || 'top_right',
       watermark_size: isCustomObject?.watermark_size || subSettings.watermarkSize || 90,
       watermark_opacity: isCustomObject?.watermark_opacity !== undefined ? isCustomObject.watermark_opacity : ((subSettings.watermarkOpacity || 85) / 100),
       watermark_margin: isCustomObject?.watermark_margin !== undefined ? isCustomObject.watermark_margin : (subSettings.watermarkMargin || 20),
-      background_ducking_volume: isCustomObject?.background_ducking_volume !== undefined ? isCustomObject.background_ducking_volume : 0.25,
+      background_ducking_volume: isCustomObject?.background_ducking_volume !== undefined
+        ? isCustomObject.background_ducking_volume
+        : (subSettings.backgroundDuckingVolume !== undefined ? subSettings.backgroundDuckingVolume : ((subSettings.duckingVol || 25) / 100)),
       use_amf_gpu: isCustomObject?.use_amf_gpu !== undefined ? isCustomObject.use_amf_gpu : true,
       combine_into_one: Boolean(isCustomObject?.combine_into_one),
       combined_filename: isCustomObject?.combined_filename || null,
@@ -1305,8 +1338,28 @@ export default function App() {
       anti_copyright_speed: isCustomObject?.anti_copyright_speed !== undefined
         ? parseFloat(isCustomObject.anti_copyright_speed)
         : (parseFloat(subSettings.antiCopyrightSpeed) || 1.03),
+      mirror_horizontal: Boolean(isCustomObject?.anti_copyright_flip !== undefined ? isCustomObject.anti_copyright_flip : subSettings.antiCopyrightFlip),
+      flip_vertical: Boolean(isCustomObject?.flip_vertical !== undefined ? isCustomObject.flip_vertical : subSettings.flipVertical),
+      rotate_angle: isCustomObject?.rotate_angle !== undefined ? isCustomObject.rotate_angle : (subSettings.rotateAngle || 0),
+      // Canvas Aspect Ratio (9:16 Vertical, 16:9 Landscape, 1:1)
+      aspect_ratio: isCustomObject?.aspect_ratio || subSettings.videoAspect || '16:9',
+      // Multi-Track Audio Mixer Controls
+      smart_ducking: subSettings.smartDucking !== false,
+      original_audio_volume: subSettings.originalAudioVolume !== undefined ? (subSettings.originalAudioVolume > 1.5 ? subSettings.originalAudioVolume / 100 : subSettings.originalAudioVolume) : 1.0,
+      dubbing_volume: subSettings.dubbingVolume !== undefined ? (subSettings.dubbingVolume > 1.5 ? subSettings.dubbingVolume / 100 : subSettings.dubbingVolume) : 1.0,
+      bgm_crossfade: subSettings.bgmCrossfade !== false,
+      bgm_fade_in: parseFloat(subSettings.bgmFadeIn) || 2.0,
+      bgm_fade_out: parseFloat(subSettings.bgmFadeOut) || 3.0,
       // Subtitle Colors
-      primary_color: isCustomObject?.primary_color || ((subSettings.stylePreset === 'modern_yellow' || subSettings.stylePreset === 'box_yellow') ? '&H0000FFFF' : '&H00FFFFFF'),
+      primary_color: isCustomObject?.primary_color || (subSettings.stylePreset === 'anime_bold'
+        ? '&H0000FFFF'
+        : subSettings.stylePreset === 'cinema_gold'
+        ? '&H0014D7FF'
+        : subSettings.stylePreset === 'horror_red'
+        ? '&H002A2AFF'
+        : (subSettings.stylePreset === 'modern_yellow' || subSettings.stylePreset === 'box_yellow')
+        ? '&H0000FFFF'
+        : '&H00FFFFFF'),
       outline_color: isCustomObject?.outline_color || '&H00000000',
       // Tool 4: Auto Intro / Outro & Sponsor Appender
       enable_intro: Boolean(isCustomObject?.enable_intro),
@@ -1360,7 +1413,11 @@ export default function App() {
 
       const currentItem = itemsToProcess[i];
       const vidName = currentItem.name || currentItem.serverFilename;
-      let items = currentItem.subtitles || [];
+
+      // CRITICAL: If currentItem is currently active in the workspace, ALWAYS use live edited subtitles!
+      let items = (currentItem.id === activeVideoId && subtitles && subtitles.length > 0)
+        ? subtitles
+        : (currentItem.subtitles || []);
       const hasSubtitles = items.length > 0;
       const hasVoice = hasSubtitles && items.some((it) => it.audio_url || it.audio_status === 'ready');
 
@@ -2519,6 +2576,43 @@ export default function App() {
     triggerOsd(`➕ Added subtitle block at ${formatTime(newStart)} ➔ ${formatTime(newEnd)}`);
   };
 
+  const handleOpenHardsubOcr = (range = null) => {
+    setOcrTargetRange(range);
+    setHardsubOcrModalOpen(true);
+  };
+
+  const handleApplyOcrSubtitles = (newOcrItems) => {
+    if (!newOcrItems || newOcrItems.length === 0) return;
+
+    setSubtitles((prev) => {
+      if (!prev || prev.length === 0) {
+        return newOcrItems;
+      }
+      const combined = [...prev, ...newOcrItems].sort((a, b) => (a.start_time || 0) - (b.start_time || 0));
+      return combined.map((it, idx) => ({ ...it, index: idx + 1 }));
+    });
+
+    setVideoQueue((prev) =>
+      prev.map((v) => {
+        if (v.id === activeVideoId) {
+          const combined = [...(v.subtitles || []), ...newOcrItems].sort((a, b) => (a.start_time || 0) - (b.start_time || 0));
+          return {
+            ...v,
+            status: 'completed',
+            subtitles: combined.map((it, idx) => ({ ...it, index: idx + 1 }))
+          };
+        }
+        return v;
+      })
+    );
+
+    setRenderToast({
+      type: 'success',
+      title: 'ស្រង់អក្សរបានជោគជ័យ! (Hardsub OCR Applied)',
+      message: `បានបញ្ចូល ${newOcrItems.length} Subtitles ពីសាច់វីដេអូទៅក្នុង Timeline រួចរាល់។`
+    });
+  };
+
   // Translate subtitles (Google Free or Gemini AI)
   const handleStartTranslate = async (params = {}) => {
     if (subtitles.length === 0) {
@@ -3154,7 +3248,9 @@ export default function App() {
         episode_badge_position: subSettings.episodeBadgePosition || 'top_left',
         episode_badge_style: subSettings.episodeBadgeStyle || 'modern_pill',
         smart_ducking: subSettings.smartDucking !== false,
-        background_ducking_volume: (subSettings.duckingVol || 25) / 100,
+        background_ducking_volume: subSettings.backgroundDuckingVolume !== undefined ? subSettings.backgroundDuckingVolume : ((subSettings.duckingVol || 25) / 100),
+        original_audio_volume: subSettings.originalAudioVolume !== undefined ? (subSettings.originalAudioVolume > 1.5 ? subSettings.originalAudioVolume / 100 : subSettings.originalAudioVolume) : 1.0,
+        dubbing_volume: subSettings.dubbingVolume !== undefined ? (subSettings.dubbingVolume > 1.5 ? subSettings.dubbingVolume / 100 : subSettings.dubbingVolume) : 1.0,
         bgm_crossfade: subSettings.bgmCrossfade !== false,
         bgm_fade_in: parseFloat(subSettings.bgmFadeIn) || 2.0,
         bgm_fade_out: parseFloat(subSettings.bgmFadeOut) || 3.0,
@@ -3758,40 +3854,335 @@ export default function App() {
 
           <ChevronRight size={11} style={{ color: 'var(--text-muted)', opacity: 0.5 }} />
 
-          {/* Step 4: One-Click Render Video */}
+          {/* Step 4: One-Click Render Video with Dropdown Options */}
+          <div ref={renderDropdownRef} style={{ position: 'relative', display: 'flex', alignItems: 'center' }}>
+            <div
+              style={{
+                display: 'flex',
+                alignItems: 'stretch',
+                borderRadius: '5px',
+                overflow: 'hidden',
+                background: !videoUrl
+                  ? 'var(--bg-base)'
+                  : (isRendering || isBatchRendering)
+                    ? '#1e3a8a'
+                    : lastRenderedVideo
+                      ? 'linear-gradient(135deg, #059669 0%, #10b981 100%)'
+                      : 'linear-gradient(135deg, #ef4444 0%, #ea580c 100%)',
+                boxShadow: !videoUrl ? 'none' : '0 1px 6px rgba(239, 68, 68, 0.3)',
+                border: !videoUrl ? '1px solid var(--border-color)' : 'none'
+              }}
+            >
+              {/* Main Render Button: Executes default render or toggles dropdown if multiple videos */}
+              <button
+                type="button"
+                onClick={() => {
+                  if (videoQueue.length > 1) {
+                    setRenderDropdownOpen((prev) => !prev);
+                  } else {
+                    handleOneClickRender();
+                  }
+                }}
+                disabled={!videoUrl || isRendering || isBatchRendering}
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: '4px',
+                  padding: '2px 8px',
+                  fontSize: '10px',
+                  fontWeight: 700,
+                  cursor: !videoUrl || isRendering || isBatchRendering ? 'not-allowed' : 'pointer',
+                  border: 'none',
+                  background: 'transparent',
+                  color: !videoUrl ? 'var(--text-muted)' : '#ffffff',
+                  transition: 'all 0.15s ease'
+                }}
+                title={videoQueue.length > 1 ? "Click to choose Current Video or Batch Render All" : "One-Click Render Video with AMF GPU"}
+              >
+                {(isRendering || isBatchRendering) ? (
+                  <RefreshCw size={11} className="animate-spin" style={{ color: '#ffffff' }} />
+                ) : (
+                  <Flame size={11} style={{ color: !videoUrl ? 'var(--text-muted)' : '#ffffff' }} />
+                )}
+                <span>
+                  {isBatchRendering
+                    ? 'Batch Rendering...'
+                    : isRendering
+                    ? `Rendering ${renderProgress}%`
+                    : '4. Render Video'}
+                </span>
+              </button>
+
+              {/* Dropdown Caret Arrow */}
+              <button
+                type="button"
+                onClick={() => setRenderDropdownOpen((prev) => !prev)}
+                disabled={!videoUrl || isRendering || isBatchRendering}
+                style={{
+                  padding: '2px 5px',
+                  background: 'rgba(0, 0, 0, 0.2)',
+                  border: 'none',
+                  borderLeft: '1px solid rgba(255, 255, 255, 0.2)',
+                  color: !videoUrl ? 'var(--text-muted)' : '#ffffff',
+                  cursor: !videoUrl || isRendering || isBatchRendering ? 'not-allowed' : 'pointer',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  transition: 'background 0.15s'
+                }}
+                title="Render Options (Current Video, Batch All Episodes, Combine Movie)"
+              >
+                <ChevronDown size={11} />
+              </button>
+            </div>
+
+            {/* Dropdown Menu Popup */}
+            {renderDropdownOpen && (
+              <div
+                style={{
+                  position: 'absolute',
+                  top: 'calc(100% + 6px)',
+                  left: 0,
+                  minWidth: '290px',
+                  backgroundColor: 'var(--bg-panel, #1e222b)',
+                  border: '1px solid var(--border-color, #2d3343)',
+                  borderRadius: '8px',
+                  padding: '6px',
+                  boxShadow: '0 12px 28px rgba(0, 0, 0, 0.6), 0 0 1px rgba(255, 255, 255, 0.15)',
+                  zIndex: 99999,
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: '4px',
+                  backdropFilter: 'blur(10px)'
+                }}
+              >
+                {/* Option 1: Render Current Video */}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setRenderDropdownOpen(false);
+                    handleOneClickRender();
+                  }}
+                  disabled={!videoUrl || isRendering || isBatchRendering}
+                  style={{
+                    display: 'flex',
+                    alignItems: 'flex-start',
+                    gap: '8px',
+                    padding: '8px 10px',
+                    borderRadius: '6px',
+                    border: 'none',
+                    backgroundColor: 'transparent',
+                    color: '#f1f5f9',
+                    textAlign: 'left',
+                    cursor: 'pointer',
+                    transition: 'background 0.15s'
+                  }}
+                  onMouseEnter={(e) => (e.currentTarget.style.backgroundColor = 'rgba(239, 68, 68, 0.15)')}
+                  onMouseLeave={(e) => (e.currentTarget.style.backgroundColor = 'transparent')}
+                >
+                  <div
+                    style={{
+                      width: '24px',
+                      height: '24px',
+                      borderRadius: '5px',
+                      backgroundColor: 'rgba(239, 68, 68, 0.2)',
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      color: '#f87171',
+                      flexShrink: 0,
+                      marginTop: '1px'
+                    }}
+                  >
+                    <Flame size={13} />
+                  </div>
+                  <div style={{ flex: 1, overflow: 'hidden' }}>
+                    <div style={{ fontSize: '11px', fontWeight: 700, color: '#f87171' }}>
+                      ⚡ Render ភាគបច្ចុប្បន្ន (Current Video Only)
+                    </div>
+                    <div style={{ fontSize: '10px', color: '#94a3b8', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                      {videoFilename || 'វីដេអូសកម្ម'}
+                    </div>
+                  </div>
+                </button>
+
+                {/* Option 2: Batch Render All in Queue */}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setRenderDropdownOpen(false);
+                    handleBatchRenderVideos();
+                  }}
+                  disabled={videoQueue.length === 0 || isRendering || isBatchRendering}
+                  style={{
+                    display: 'flex',
+                    alignItems: 'flex-start',
+                    gap: '8px',
+                    padding: '8px 10px',
+                    borderRadius: '6px',
+                    border: '1px solid rgba(16, 185, 129, 0.25)',
+                    backgroundColor: 'rgba(16, 185, 129, 0.08)',
+                    color: '#f1f5f9',
+                    textAlign: 'left',
+                    cursor: videoQueue.length === 0 ? 'not-allowed' : 'pointer',
+                    transition: 'background 0.15s'
+                  }}
+                  onMouseEnter={(e) => (e.currentTarget.style.backgroundColor = 'rgba(16, 185, 129, 0.2)')}
+                  onMouseLeave={(e) => (e.currentTarget.style.backgroundColor = 'rgba(16, 185, 129, 0.08)')}
+                >
+                  <div
+                    style={{
+                      width: '24px',
+                      height: '24px',
+                      borderRadius: '5px',
+                      backgroundColor: 'rgba(16, 185, 129, 0.2)',
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      color: '#34d399',
+                      flexShrink: 0,
+                      marginTop: '1px'
+                    }}
+                  >
+                    <Layers size={13} />
+                  </div>
+                  <div style={{ flex: 1, overflow: 'hidden' }}>
+                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                      <span style={{ fontSize: '11px', fontWeight: 700, color: '#34d399' }}>
+                        🚀 Render គ្រប់ភាគទាំងអស់ក្នុង Queue
+                      </span>
+                      <span
+                        style={{
+                          fontSize: '9px',
+                          fontWeight: 700,
+                          padding: '1px 5px',
+                          borderRadius: '4px',
+                          backgroundColor: 'rgba(16, 185, 129, 0.25)',
+                          color: '#34d399'
+                        }}
+                      >
+                        {videoQueue.length} Videos
+                      </span>
+                    </div>
+                    <div style={{ fontSize: '10px', color: '#94a3b8' }}>
+                      Auto-Sub + Dubbing + GPU Render ចូល Folder តែម្ដង
+                    </div>
+                  </div>
+                </button>
+
+                {/* Option 3: Combine All into 1 Movie */}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setRenderDropdownOpen(false);
+                    handleBatchRenderVideos(null, { combine_into_one: true, batch_output_mode: 'combine' });
+                  }}
+                  disabled={videoQueue.length === 0 || isRendering || isBatchRendering}
+                  style={{
+                    display: 'flex',
+                    alignItems: 'flex-start',
+                    gap: '8px',
+                    padding: '8px 10px',
+                    borderRadius: '6px',
+                    border: 'none',
+                    backgroundColor: 'transparent',
+                    color: '#f1f5f9',
+                    textAlign: 'left',
+                    cursor: videoQueue.length === 0 ? 'not-allowed' : 'pointer',
+                    transition: 'background 0.15s'
+                  }}
+                  onMouseEnter={(e) => (e.currentTarget.style.backgroundColor = 'rgba(139, 92, 246, 0.15)')}
+                  onMouseLeave={(e) => (e.currentTarget.style.backgroundColor = 'transparent')}
+                >
+                  <div
+                    style={{
+                      width: '24px',
+                      height: '24px',
+                      borderRadius: '5px',
+                      backgroundColor: 'rgba(139, 92, 246, 0.2)',
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      color: '#a78bfa',
+                      flexShrink: 0,
+                      marginTop: '1px'
+                    }}
+                  >
+                    <Film size={13} />
+                  </div>
+                  <div style={{ flex: 1, overflow: 'hidden' }}>
+                    <div style={{ fontSize: '11px', fontWeight: 700, color: '#c4b5fd' }}>
+                      🎞️ Render & ផ្គុំចូលគ្នាជា ១ រឿងពេញ (Full Movie)
+                    </div>
+                    <div style={{ fontSize: '10px', color: '#94a3b8' }}>
+                      តភ្ជាប់គ្រប់ភាគចូលគ្នាជា ១ វីដេអូវែងតែមួយ
+                    </div>
+                  </div>
+                </button>
+
+                {/* Divider */}
+                <div style={{ height: '1px', backgroundColor: 'var(--border-color, #333)', margin: '2px 0' }} />
+
+                {/* Option 4: Open Export Studio Modal */}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setRenderDropdownOpen(false);
+                    setExportModalOpen(true);
+                  }}
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: '8px',
+                    padding: '6px 10px',
+                    borderRadius: '6px',
+                    border: 'none',
+                    backgroundColor: 'transparent',
+                    color: '#94a3b8',
+                    textAlign: 'left',
+                    cursor: 'pointer',
+                    fontSize: '11px',
+                    transition: 'background 0.15s'
+                  }}
+                  onMouseEnter={(e) => {
+                    e.currentTarget.style.backgroundColor = 'rgba(255, 255, 255, 0.05)';
+                    e.currentTarget.style.color = '#f1f5f9';
+                  }}
+                  onMouseLeave={(e) => {
+                    e.currentTarget.style.backgroundColor = 'transparent';
+                    e.currentTarget.style.color = '#94a3b8';
+                  }}
+                >
+                  <Sliders size={13} />
+                  <span>⚙️ កំណត់ជម្រើស Render កម្រិតខ្ពស់ (Export Studio)</span>
+                </button>
+              </div>
+            )}
+          </div>
+
+          {/* Hardsub OCR Video Text Extractor */}
           <button
             type="button"
-            onClick={() => handleOneClickRender()}
-            disabled={!videoUrl || isRendering}
+            onClick={() => handleOpenHardsubOcr(null)}
+            disabled={!videoUrl}
             style={{
               display: 'flex',
               alignItems: 'center',
               gap: '4px',
-              padding: '2px 9px',
+              padding: '2px 8px',
               borderRadius: '5px',
               fontSize: '10px',
-              fontWeight: 700,
-              cursor: !videoUrl || isRendering ? 'not-allowed' : 'pointer',
-              border: !videoUrl ? '1px solid var(--border-color)' : 'none',
-              background: !videoUrl
-                ? 'var(--bg-base)'
-                : isRendering
-                  ? '#1e3a8a'
-                  : lastRenderedVideo
-                    ? 'linear-gradient(135deg, #059669 0%, #10b981 100%)'
-                    : 'linear-gradient(135deg, #ef4444 0%, #ea580c 100%)',
-              color: !videoUrl ? 'var(--text-muted)' : '#ffffff',
-              boxShadow: !videoUrl ? 'none' : '0 1px 6px rgba(239, 68, 68, 0.3)',
+              fontWeight: 600,
+              cursor: !videoUrl ? 'not-allowed' : 'pointer',
+              border: '1px solid rgba(139, 92, 246, 0.4)',
+              backgroundColor: 'rgba(139, 92, 246, 0.15)',
+              color: '#c4b5fd',
               transition: 'all 0.15s ease'
             }}
-            title="Step 4: One-Click Render Video directly with AMF GPU"
+            title="Video OCR: Extract hardcoded subtitles directly from video frames"
           >
-            {isRendering ? (
-              <RefreshCw size={11} className="animate-spin" style={{ color: '#ffffff' }} />
-            ) : (
-              <Flame size={11} style={{ color: !videoUrl ? 'var(--text-muted)' : '#ffffff' }} />
-            )}
-            <span>{isRendering ? `Rendering ${renderProgress}%` : '4. Render Video'}</span>
+            <ScanText size={11} style={{ color: '#a78bfa' }} />
+            <span>Hardsub OCR</span>
           </button>
         </div>
 
@@ -4480,6 +4871,83 @@ export default function App() {
               </div>
             </div>
 
+            {/* Aspect Ratio (TikTok / Reels 9:16) & Audio Mixer Quick Bar */}
+            <div
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                padding: '4px 8px',
+                borderRadius: '6px',
+                backgroundColor: 'var(--bg-base)',
+                border: '1px solid var(--border-light)',
+                flexShrink: 0
+              }}
+            >
+              {/* Aspect Ratio Switcher */}
+              <div style={{ display: 'flex', alignItems: 'center', gap: '5px' }}>
+                <span style={{ fontSize: '10px', fontWeight: 600, color: 'var(--text-muted)' }}>ទម្រង់:</span>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '2px', backgroundColor: 'var(--bg-elevated)', padding: '1px', borderRadius: '4px' }}>
+                  {[
+                    { id: '16:9', label: '16:9 ផ្តេក', icon: '🖥️' },
+                    { id: '9:16', label: '9:16 TikTok / Reels', icon: '📱' },
+                    { id: '1:1', label: '1:1 ការ៉េ', icon: '⏹️' }
+                  ].map((r) => {
+                    const isActive = (subSettings.videoAspect || '16:9') === r.id;
+                    return (
+                      <button
+                        key={r.id}
+                        type="button"
+                        onClick={() => handleUpdateSubSettings({ videoAspect: r.id })}
+                        style={{
+                          padding: '2px 6px',
+                          fontSize: '9px',
+                          fontWeight: isActive ? 700 : 500,
+                          borderRadius: '3px',
+                          border: 'none',
+                          backgroundColor: isActive ? (r.id === '9:16' ? '#ec4899' : 'var(--bg-base)') : 'transparent',
+                          color: isActive ? '#fff' : 'var(--text-muted)',
+                          boxShadow: isActive ? '0 1px 3px rgba(0,0,0,0.3)' : 'none',
+                          cursor: 'pointer',
+                          display: 'flex',
+                          alignItems: 'center',
+                          gap: '3px',
+                          transition: 'all 0.15s ease'
+                        }}
+                        title={`Switch Canvas Aspect Ratio to ${r.id}`}
+                      >
+                        <span>{r.icon}</span>
+                        <span>{r.label}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Audio Mixer Quick Trigger */}
+              <button
+                type="button"
+                onClick={() => setAudioMixerModalOpen(true)}
+                style={{
+                  padding: '2px 8px',
+                  borderRadius: '4px',
+                  border: '1px solid rgba(56, 189, 248, 0.4)',
+                  backgroundColor: 'rgba(56, 189, 248, 0.12)',
+                  color: '#38bdf8',
+                  fontSize: '10px',
+                  fontWeight: 600,
+                  cursor: 'pointer',
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: '4px'
+                }}
+                title="Open Multi-Track Audio Mixer Panel"
+              >
+                <Sliders size={11} />
+                <span>🎚️ Mixer</span>
+              </button>
+            </div>
+
             {/* CapCut-Style Unified Studio Tools Panel */}
             <div
               style={{
@@ -5159,6 +5627,30 @@ export default function App() {
                       </div>
                     </div>
                   </div>
+
+                  <button
+                    type="button"
+                    onClick={() => setAudioMixerModalOpen(true)}
+                    style={{
+                      width: '100%',
+                      padding: '5px 0',
+                      borderRadius: '5px',
+                      border: '1px solid rgba(168, 85, 247, 0.4)',
+                      backgroundColor: 'rgba(168, 85, 247, 0.15)',
+                      color: '#d8b4fe',
+                      fontSize: '11px',
+                      fontWeight: 600,
+                      cursor: 'pointer',
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      gap: '5px',
+                      marginTop: '2px'
+                    }}
+                  >
+                    <Sliders size={12} />
+                    <span>🎚️ បើកផ្ទាំងលាយសំឡេង (Open Multi-Track Audio Mixer)</span>
+                  </button>
                 </div>
               )}
 
@@ -5563,71 +6055,277 @@ export default function App() {
                 </div>
               )}
 
-              {/* ONE-CLICK ZERO-POPUP RENDER BUTTON */}
-              <div style={{ width: '100%' }}>
-                <button
-                  onClick={() => handleOneClickRender()}
-                  disabled={isRendering || !videoUrl || subtitles.length === 0}
+              {/* ONE-CLICK ZERO-POPUP RENDER BUTTON WITH DROPDOWN */}
+              <div ref={panelRenderDropdownRef} style={{ position: 'relative', width: '100%' }}>
+                <div
                   style={{
-                    position: 'relative',
-                    overflow: 'hidden',
-                    width: '100%',
-                    padding: '6px 10px',
-                    borderRadius: '6px',
-                    border: 'none',
-                    fontSize: '11px',
-                    fontWeight: 700,
-                    cursor: isRendering || !videoUrl || subtitles.length === 0 ? 'not-allowed' : 'pointer',
-                    opacity: !videoUrl || subtitles.length === 0 ? 0.5 : 1,
                     display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    gap: '5px',
-                    background: isRendering
+                    alignItems: 'stretch',
+                    width: '100%',
+                    borderRadius: '6px',
+                    overflow: 'hidden',
+                    background: (isRendering || isBatchRendering)
                       ? '#1e3a8a'
                       : lastRenderedVideo
                         ? 'linear-gradient(135deg, #059669 0%, #10b981 100%)'
                         : 'linear-gradient(135deg, #ef4444 0%, #dc2626 100%)',
-                    color: '#ffffff',
-                    boxShadow: isRendering ? 'none' : '0 2px 8px rgba(239, 68, 68, 0.3)',
+                    boxShadow: (isRendering || isBatchRendering) ? 'none' : '0 2px 8px rgba(239, 68, 68, 0.3)',
                     transition: 'all 0.15s ease'
                   }}
-                  title="Render video directly with AMD AMF GPU encoding and prompt for save location"
                 >
-                  {/* Live percentage fill bar overlay */}
-                  {isRendering && (
-                    <div
-                      style={{
-                        position: 'absolute',
-                        left: 0,
-                        top: 0,
-                        bottom: 0,
-                        width: `${renderProgress}%`,
-                        backgroundColor: 'rgba(59, 130, 246, 0.75)',
-                        transition: 'width 0.3s ease',
-                        zIndex: 0
-                      }}
-                    />
-                  )}
-                  <div style={{ position: 'relative', zIndex: 1, display: 'flex', alignItems: 'center', gap: '5px' }}>
-                    {isRendering ? (
-                      <>
-                        <RefreshCw size={12} className="animate-spin" />
-                        <span>Rendering AMF GPU ({renderProgress}%)...</span>
-                      </>
-                    ) : lastRenderedVideo ? (
-                      <>
-                        <CheckCircle2 size={13} />
-                        <span>Render Again (One-Click)</span>
-                      </>
-                    ) : (
-                      <>
-                        <Flame size={13} />
-                        <span>One-Click Render Video</span>
-                      </>
+                  {/* Main Action Button */}
+                  <button
+                    onClick={() => handleOneClickRender()}
+                    disabled={isRendering || isBatchRendering || !videoUrl || subtitles.length === 0}
+                    style={{
+                      position: 'relative',
+                      overflow: 'hidden',
+                      flex: 1,
+                      padding: '6px 10px',
+                      border: 'none',
+                      background: 'transparent',
+                      fontSize: '11px',
+                      fontWeight: 700,
+                      cursor: isRendering || isBatchRendering || !videoUrl || subtitles.length === 0 ? 'not-allowed' : 'pointer',
+                      opacity: !videoUrl || subtitles.length === 0 ? 0.5 : 1,
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      gap: '5px',
+                      color: '#ffffff'
+                    }}
+                    title="One-Click Render Video directly with GPU encoding"
+                  >
+                    {/* Live percentage fill bar overlay */}
+                    {isRendering && (
+                      <div
+                        style={{
+                          position: 'absolute',
+                          left: 0,
+                          top: 0,
+                          bottom: 0,
+                          width: `${renderProgress}%`,
+                          backgroundColor: 'rgba(59, 130, 246, 0.75)',
+                          transition: 'width 0.3s ease',
+                          zIndex: 0
+                        }}
+                      />
                     )}
+                    <div style={{ position: 'relative', zIndex: 1, display: 'flex', alignItems: 'center', gap: '5px' }}>
+                      {isBatchRendering ? (
+                        <>
+                          <RefreshCw size={12} className="animate-spin" />
+                          <span>Batch Rendering Queue...</span>
+                        </>
+                      ) : isRendering ? (
+                        <>
+                          <RefreshCw size={12} className="animate-spin" />
+                          <span>Rendering AMF GPU ({renderProgress}%)...</span>
+                        </>
+                      ) : lastRenderedVideo ? (
+                        <>
+                          <CheckCircle2 size={13} />
+                          <span>Render Again (One-Click)</span>
+                        </>
+                      ) : (
+                        <>
+                          <Flame size={13} />
+                          <span>One-Click Render Video</span>
+                        </>
+                      )}
+                    </div>
+                  </button>
+
+                  {/* Dropdown Toggle Caret */}
+                  <button
+                    type="button"
+                    onClick={() => setPanelRenderDropdownOpen((prev) => !prev)}
+                    disabled={isRendering || isBatchRendering || !videoUrl}
+                    style={{
+                      padding: '0 8px',
+                      background: 'rgba(0, 0, 0, 0.2)',
+                      border: 'none',
+                      borderLeft: '1px solid rgba(255, 255, 255, 0.2)',
+                      color: !videoUrl ? 'var(--text-muted)' : '#ffffff',
+                      cursor: isRendering || isBatchRendering || !videoUrl ? 'not-allowed' : 'pointer',
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      transition: 'background 0.15s'
+                    }}
+                    title="Render Options (Single Video, Batch Queue, Combine All)"
+                  >
+                    <ChevronDown size={12} />
+                  </button>
+                </div>
+
+                {/* Dropdown Menu Popup (Opens upwards) */}
+                {panelRenderDropdownOpen && (
+                  <div
+                    style={{
+                      position: 'absolute',
+                      bottom: 'calc(100% + 6px)',
+                      left: 0,
+                      right: 0,
+                      minWidth: '280px',
+                      backgroundColor: 'var(--bg-panel, #1e222b)',
+                      border: '1px solid var(--border-color, #2d3343)',
+                      borderRadius: '8px',
+                      padding: '6px',
+                      boxShadow: '0 12px 30px rgba(0, 0, 0, 0.7), 0 0 1px rgba(255, 255, 255, 0.15)',
+                      zIndex: 99999,
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: '4px',
+                      backdropFilter: 'blur(10px)'
+                    }}
+                  >
+                    {/* Option 1: Render video only */}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setPanelRenderDropdownOpen(false);
+                        handleOneClickRender();
+                      }}
+                      disabled={!videoUrl || isRendering || isBatchRendering}
+                      style={{
+                        display: 'flex',
+                        alignItems: 'flex-start',
+                        gap: '8px',
+                        padding: '7px 9px',
+                        borderRadius: '6px',
+                        border: 'none',
+                        backgroundColor: 'transparent',
+                        color: '#f1f5f9',
+                        textAlign: 'left',
+                        cursor: !videoUrl || isRendering || isBatchRendering ? 'not-allowed' : 'pointer',
+                        opacity: !videoUrl ? 0.5 : 1,
+                        transition: 'background 0.15s'
+                      }}
+                      onMouseEnter={(e) => (e.currentTarget.style.backgroundColor = 'rgba(239, 68, 68, 0.15)')}
+                      onMouseLeave={(e) => (e.currentTarget.style.backgroundColor = 'transparent')}
+                    >
+                      <div style={{ color: '#f87171', marginTop: '1px' }}>⚡</div>
+                      <div>
+                        <div style={{ fontSize: '11px', fontWeight: 700, color: '#f87171' }}>
+                          Render video only (ភាគនេះប៉ុណ្ណោះ)
+                        </div>
+                        <div style={{ fontSize: '10px', color: '#94a3b8' }}>
+                          Render តែវីដេអូដែលកំពុងបើកលើផ្ទាំងកែសម្រួល
+                        </div>
+                      </div>
+                    </button>
+
+                    {/* Option 2: Render all queue */}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setPanelRenderDropdownOpen(false);
+                        handleBatchRenderVideos();
+                      }}
+                      disabled={videoQueue.length === 0 || isRendering || isBatchRendering}
+                      style={{
+                        display: 'flex',
+                        alignItems: 'flex-start',
+                        gap: '8px',
+                        padding: '7px 9px',
+                        borderRadius: '6px',
+                        border: 'none',
+                        backgroundColor: 'transparent',
+                        color: '#f1f5f9',
+                        textAlign: 'left',
+                        cursor: videoQueue.length === 0 || isRendering || isBatchRendering ? 'not-allowed' : 'pointer',
+                        opacity: videoQueue.length === 0 ? 0.5 : 1,
+                        transition: 'background 0.15s'
+                      }}
+                      onMouseEnter={(e) => (e.currentTarget.style.backgroundColor = 'rgba(16, 185, 129, 0.15)')}
+                      onMouseLeave={(e) => (e.currentTarget.style.backgroundColor = 'transparent')}
+                    >
+                      <div style={{ color: '#34d399', marginTop: '1px' }}>🚀</div>
+                      <div>
+                        <div style={{ fontSize: '11px', fontWeight: 700, color: '#34d399' }}>
+                          Render all queue ({videoQueue.length} ភាគទាំងអស់)
+                        </div>
+                        <div style={{ fontSize: '10px', color: '#94a3b8' }}>
+                          Render គ្រប់ភាគទាំងអស់ក្នុង Queue ជា File ដាច់ដោយឡែក
+                        </div>
+                      </div>
+                    </button>
+
+                    {/* Option 3: Render video and combine all video */}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setPanelRenderDropdownOpen(false);
+                        handleBatchRenderVideos(null, { combine_into_one: true, batch_output_mode: 'combine' });
+                      }}
+                      disabled={videoQueue.length === 0 || isRendering || isBatchRendering}
+                      style={{
+                        display: 'flex',
+                        alignItems: 'flex-start',
+                        gap: '8px',
+                        padding: '7px 9px',
+                        borderRadius: '6px',
+                        border: 'none',
+                        backgroundColor: 'transparent',
+                        color: '#f1f5f9',
+                        textAlign: 'left',
+                        cursor: videoQueue.length === 0 || isRendering || isBatchRendering ? 'not-allowed' : 'pointer',
+                        opacity: videoQueue.length === 0 ? 0.5 : 1,
+                        transition: 'background 0.15s'
+                      }}
+                      onMouseEnter={(e) => (e.currentTarget.style.backgroundColor = 'rgba(139, 92, 246, 0.15)')}
+                      onMouseLeave={(e) => (e.currentTarget.style.backgroundColor = 'transparent')}
+                    >
+                      <div style={{ color: '#a78bfa', marginTop: '1px' }}>🎞️</div>
+                      <div>
+                        <div style={{ fontSize: '11px', fontWeight: 700, color: '#c4b5fd' }}>
+                          Render video and combine all video
+                        </div>
+                        <div style={{ fontSize: '10px', color: '#94a3b8' }}>
+                          Render គ្រប់ភាគទាំងអស់ និងផ្គុំបញ្ចូលគ្នាជា ១ រឿងពេញ (Full Movie)
+                        </div>
+                      </div>
+                    </button>
+
+                    <div style={{ height: '1px', backgroundColor: 'var(--border-color, #2d3343)', margin: '2px 0' }} />
+
+                    {/* Option 4: Open Full Export Studio */}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setPanelRenderDropdownOpen(false);
+                        setShowExportModal(true);
+                      }}
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: '8px',
+                        padding: '6px 9px',
+                        borderRadius: '6px',
+                        border: 'none',
+                        backgroundColor: 'transparent',
+                        color: '#94a3b8',
+                        textAlign: 'left',
+                        cursor: 'pointer',
+                        fontSize: '11px',
+                        fontWeight: 600,
+                        transition: 'background 0.15s, color 0.15s'
+                      }}
+                      onMouseEnter={(e) => {
+                        e.currentTarget.style.backgroundColor = 'rgba(255, 255, 255, 0.05)';
+                        e.currentTarget.style.color = '#f1f5f9';
+                      }}
+                      onMouseLeave={(e) => {
+                        e.currentTarget.style.backgroundColor = 'transparent';
+                        e.currentTarget.style.color = '#94a3b8';
+                      }}
+                    >
+                      <Download size={12} />
+                      <span>Export Studio (ជម្រើសកម្រិតខ្ពស់ / Resolution / Watermark)</span>
+                    </button>
                   </div>
-                </button>
+                )}
               </div>
 
               {/* Quick Actions after Render: Save to PC (Choose Location) & Open Folder */}
@@ -5797,6 +6495,10 @@ export default function App() {
         isSpeedFitting={isSpeedFitting}
         onTranscribeRange={handleTranscribeTimelineRange}
         onAddSubtitleAtRange={handleAddSubtitleAtRange}
+        onOpenAudioMixer={() => setAudioMixerModalOpen(true)}
+        onOpenHardsubOcr={handleOpenHardsubOcr}
+        subSettings={subSettings}
+        onUpdateSubSettings={handleUpdateSubSettings}
       />
 
       {/* Very Bottom Status Bar */}
@@ -5913,6 +6615,41 @@ export default function App() {
         subtitles={subtitles}
         selectedIds={selectedIds}
         onAssignCastToItems={handleAssignCastToItems}
+      />
+
+      <AudioMixerModal
+        isOpen={audioMixerModalOpen}
+        onClose={() => setAudioMixerModalOpen(false)}
+        subSettings={subSettings}
+        onUpdateSubSettings={handleUpdateSubSettings}
+        hasCleanBgm={Boolean(cleanBgmUrl)}
+        cleanBgmTitle={cleanBgmTitle}
+        onTriggerUvr={handleRemoveVocals}
+        isRemovingVocals={isRemovingVocals}
+        subtitles={subtitles}
+        isPlaying={isPlaying}
+      />
+
+      <HardsubOcrModal
+        isOpen={hardsubOcrModalOpen}
+        onClose={() => {
+          setHardsubOcrModalOpen(false);
+          setOcrTargetRange(null);
+        }}
+        videoFilename={
+          videoServerFilename ||
+          videoFilename ||
+          videoQueue.find((v) => v.id === activeVideoId)?.serverFilename ||
+          videoQueue.find((v) => v.id === activeVideoId)?.filePath ||
+          videoQueue.find((v) => v.id === activeVideoId)?.name ||
+          ''
+        }
+        videoUrl={videoUrl}
+        currentTime={currentTime}
+        videoDuration={videoDuration}
+        timelineRange={ocrTargetRange}
+        onApplySubtitles={handleApplyOcrSubtitles}
+        geminiApiKey={typeof window !== 'undefined' ? (localStorage.getItem('mk_gemini_api_key') || '') : ''}
       />
     </div>
   );

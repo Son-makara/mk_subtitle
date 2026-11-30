@@ -21,7 +21,9 @@ import {
   Plus,
   FileAudio,
   Crosshair,
-  X
+  X,
+  Sliders,
+  ScanText
 } from 'lucide-react';
 import { formatTime } from '../utils/time_formatter';
 import { computeAudioOverlaps } from '../utils/audio_aligner';
@@ -60,7 +62,11 @@ export default function TimelineEditor({
   onAutoSpeedFit,
   isSpeedFitting = false,
   onTranscribeRange,
-  onAddSubtitleAtRange
+  onAddSubtitleAtRange,
+  onOpenAudioMixer,
+  onOpenHardsubOcr,
+  subSettings,
+  onUpdateSubSettings
 }) {
   const [zoom, setZoom] = useState(100);
   const [isMutedA1, setIsMutedA1] = useState(false);
@@ -867,6 +873,33 @@ export default function TimelineEditor({
             {isUploadingBgm ? <Loader2 size={11} className="animate-spin" /> : <Music size={11} />}
             <span>{isUploadingBgm ? 'Uploading...' : hasCleanBgm ? '🎵 Replace BGM' : '🎵 Add BGM'}</span>
           </button>
+
+          {/* 🎚️ Multi-Track Audio Mixer Button */}
+          {onOpenAudioMixer && (
+            <button
+              type="button"
+              onClick={onOpenAudioMixer}
+              style={{
+                padding: '2px 8px',
+                borderRadius: '5px',
+                fontSize: '10px',
+                fontWeight: 600,
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '4px',
+                cursor: 'pointer',
+                border: '1px solid rgba(56, 189, 248, 0.4)',
+                backgroundColor: 'rgba(56, 189, 248, 0.15)',
+                color: '#38bdf8',
+                boxShadow: '0 1px 4px rgba(56, 189, 248, 0.25)',
+                transition: 'all 0.15s ease'
+              }}
+              title="Open Multi-Track Audio Mixer (DAW Channel Faders, Ducking, Presets)"
+            >
+              <Sliders size={11} />
+              <span>🎚️ Audio Mixer</span>
+            </button>
+          )}
         </div>
       </div>
 
@@ -879,7 +912,7 @@ export default function TimelineEditor({
           overflowY: 'hidden',
           backgroundColor: 'var(--bg-base)',
           position: 'relative',
-          height: '188px'
+          height: '220px'
         }}
       >
         <div
@@ -1164,6 +1197,97 @@ export default function TimelineEditor({
                 </div>
               );
             })}
+          </div>
+
+          {/* Track A0 (Original Video Audio) */}
+          <div
+            style={{
+              height: '30px',
+              marginTop: '4px',
+              backgroundColor: 'var(--bg-panel)',
+              border: '1px solid var(--border-color)',
+              borderRadius: '6px',
+              position: 'relative',
+              display: 'flex',
+              alignItems: 'center',
+              overflow: 'hidden'
+            }}
+          >
+            {/* Sticky A0 Badge */}
+            <div
+              style={{
+                position: 'sticky',
+                left: '8px',
+                fontSize: '10px',
+                fontWeight: 600,
+                color: '#38bdf8',
+                backgroundColor: 'var(--bg-base)',
+                padding: '2px 6px',
+                borderRadius: '4px',
+                display: 'flex',
+                alignItems: 'center',
+                gap: '5px',
+                zIndex: 30,
+                boxShadow: '0 2px 4px rgba(0, 0, 0, 0.3)',
+                pointerEvents: 'auto'
+              }}
+            >
+              A0
+              <button
+                onClick={(e) => {
+                  e.stopPropagation();
+                  if (onUpdateSubSettings) {
+                    onUpdateSubSettings({ muteOriginalAudio: !subSettings?.muteOriginalAudio });
+                  }
+                }}
+                style={{
+                  background: 'none',
+                  border: 'none',
+                  color: subSettings?.muteOriginalAudio ? '#f87171' : '#38bdf8',
+                  cursor: 'pointer',
+                  padding: 0
+                }}
+                title={subSettings?.muteOriginalAudio ? 'Unmute original audio' : 'Mute original audio'}
+              >
+                {subSettings?.muteOriginalAudio ? <VolumeX size={11} /> : <Volume2 size={11} />}
+              </button>
+              <span style={{ fontSize: '9px', color: '#64748b' }}>
+                {subSettings?.muteOriginalAudio ? 'Muted' : 'Orig Audio'}
+              </span>
+            </div>
+
+            {/* Subtle waveform pattern across the duration */}
+            <div
+              style={{
+                position: 'absolute',
+                left: 0,
+                right: 0,
+                top: 0,
+                bottom: 0,
+                display: 'flex',
+                alignItems: 'center',
+                gap: '2px',
+                paddingLeft: '110px',
+                opacity: subSettings?.muteOriginalAudio ? 0.2 : 0.65,
+                pointerEvents: 'none'
+              }}
+            >
+              {Array.from({ length: 80 }).map((_, i) => {
+                const h = 4 + (Math.sin(i * 0.45) * 8 + Math.cos(i * 0.2) * 6 + 10);
+                return (
+                  <div
+                    key={`a0-wave-${i}`}
+                    style={{
+                      flex: 1,
+                      height: `${Math.min(20, Math.max(3, h))}px`,
+                      backgroundColor: '#0284c7',
+                      borderRadius: '1px',
+                      opacity: (i % 5 === 0) ? 0.8 : 0.4
+                    }}
+                  />
+                );
+              })}
+            </div>
           </div>
 
           {/* Track A1 (Audio Tracks) */}
@@ -1657,6 +1781,34 @@ export default function TimelineEditor({
                   {isTranscribing ? <Loader2 size={11} className="animate-spin" /> : <Mic size={11} />}
                   <span>{isTranscribing ? 'Transcribing...' : '🎙️ Transcribe STT'}</span>
                 </button>
+
+                {/* 🔍 Hardsub OCR Range */}
+                {onOpenHardsubOcr && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onOpenHardsubOcr({ start: timelineRange.start, end: timelineRange.end });
+                    }}
+                    style={{
+                      padding: '2px 8px',
+                      fontSize: '10px',
+                      fontWeight: 700,
+                      borderRadius: '4px',
+                      border: 'none',
+                      backgroundColor: '#8b5cf6',
+                      color: '#ffffff',
+                      cursor: 'pointer',
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: '4px',
+                      boxShadow: '0 2px 6px rgba(139, 92, 246, 0.4)'
+                    }}
+                    title="Extract hardcoded subtitles from video frames in this selected range"
+                  >
+                    <ScanText size={11} />
+                    <span>🔍 OCR Hardsub</span>
+                  </button>
+                )}
 
                 {/* ➕ Add Subtitle Block */}
                 <button

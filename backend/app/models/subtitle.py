@@ -103,6 +103,8 @@ class VideoBurnRequest(BaseModel):
     use_translation: bool = True
     include_dubbing: bool = True
     mute_original_audio: bool = False # Mute original video audio only when dubbing with Khmer voice
+    original_audio_volume: float = 1.0 # Master volume multiplier for original audio (0.0 to 2.0)
+    dubbing_volume: float = 1.0 # Master volume multiplier for dubbed audio (0.0 to 2.0)
     subtitle_style: str = "modern_yellow"
     font_name: str = "Kantumruy Pro"
     font_size: int = 22
@@ -228,4 +230,41 @@ class VideoMirrorRequest(BaseModel):
 
     class Config:
         extra = "ignore"
+
+
+class OcrRoiBox(BaseModel):
+    x: float = Field(5.0, description="Left coordinate in percentage (0-100)")
+    y: float = Field(75.0, description="Top coordinate in percentage (0-100)")
+    width: float = Field(90.0, description="Width in percentage (0-100)")
+    height: float = Field(22.0, description="Height in percentage (0-100)")
+
+
+class VideoHardsubOcrRequest(BaseModel):
+    video_filename: str
+    video_file_path: Optional[str] = None
+    roi: OcrRoiBox = Field(default_factory=OcrRoiBox)
+    start_time: Optional[float] = 0.0
+    end_time: Optional[float] = None
+    sample_fps: float = 2.0  # sample 2 frames per sec
+    confidence_threshold: float = 0.45
+    min_duration: float = 0.6  # min subtitle duration in seconds
+    auto_translate_to_khmer: bool = True
+    translation_provider: str = "google_free"  # "google_free" or "gemini"
+    gemini_api_key: Optional[str] = None
+    job_id: Optional[str] = None
+
+    class Config:
+        extra = "ignore"
+
+
+class OcrPreviewFrameRequest(BaseModel):
+    video_filename: str
+    video_file_path: Optional[str] = None
+    current_time: float = 0.0
+    roi: OcrRoiBox = Field(default_factory=OcrRoiBox)
+
+    class Config:
+        extra = "ignore"
+
+
 

@@ -34,7 +34,9 @@ from .models.subtitle import (
     VideoConcatRequest,
     VideoSplitRequest,
     VideoSplitSegment,
-    VideoMirrorRequest
+    VideoMirrorRequest,
+    VideoHardsubOcrRequest,
+    OcrPreviewFrameRequest
 )
 from .services.subtitle_parser import (
     parse_subtitles_auto,
@@ -66,6 +68,12 @@ from .services.image_generator import (
     extract_and_translate_poster_title,
     enhance_prompt_for_image,
     analyze_poster_vision
+)
+from .services.video_ocr import (
+    preview_ocr_frame,
+    start_hardsub_ocr_task,
+    get_ocr_job_status,
+    cancel_ocr_job
 )
 
 app = FastAPI(
@@ -531,6 +539,54 @@ async def transcribe_audio(req: STTRequest):
     except Exception as e:
         print(f"Whisper transcription error: {e}")
         raise HTTPException(status_code=500, detail=str(e))
+
+# ==================== Video Hardsub OCR Extractor ====================
+
+@app.post("/api/video/ocr-preview-frame")
+async def ocr_preview_frame_endpoint(req: OcrPreviewFrameRequest):
+    """Captures video frame at current_time, crops ROI box, runs RapidOCR, and returns preview base64 image + detected text."""
+    try:
+        data = await asyncio.to_thread(
+            preview_ocr_frame,
+            req.video_filename or req.video_file_path,
+            req.current_time,
+            req.roi
+        )
+        return data
+    except Exception as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+@app.post("/api/video/ocr-hardsub")
+async def ocr_hardsub_endpoint(req: VideoHardsubOcrRequest):
+    """Starts asynchronous background hardsub OCR extraction for the video/selected range."""
+    try:
+        job_id = await start_hardsub_ocr_task(
+            video_path_or_name=req.video_filename or req.video_file_path,
+            roi=req.roi,
+            start_time=req.start_time or 0.0,
+            end_time=req.end_time,
+            sample_fps=req.sample_fps or 2.0,
+            confidence_threshold=req.confidence_threshold or 0.45,
+            min_duration=req.min_duration or 0.6,
+            auto_translate_to_khmer=req.auto_translate_to_khmer,
+            translation_provider=req.translation_provider or "google_free",
+            gemini_api_key=req.gemini_api_key,
+            job_id=req.job_id
+        )
+        return {"status": "started", "job_id": job_id}
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+@app.get("/api/video/ocr-progress/{job_id}")
+async def ocr_progress_endpoint(job_id: str):
+    """Returns real-time progress and results for the OCR extraction job."""
+    return get_ocr_job_status(job_id)
+
+@app.post("/api/video/ocr-cancel/{job_id}")
+async def ocr_cancel_endpoint(job_id: str):
+    """Cancels an ongoing OCR extraction job."""
+    success = cancel_ocr_job(job_id)
+    return {"status": "cancelled" if success else "not_found", "job_id": job_id}
 
 # ==================== UVR Vocal & Speech Separation ====================
 

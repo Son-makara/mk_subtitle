@@ -43,6 +43,7 @@ Once `setup.bat` finishes, every feature in the studio is fully operational:
 | Feature / Tool | Status After `setup.bat` | Hardware Acceleration |
 | :--- | :--- | :--- |
 | **🎙️ Speech-to-Text (STT)** | **Ready** — OpenAI Whisper & faster-whisper with Silero VAD | NVIDIA CUDA (4x speedup) or CPU INT8 |
+| **🔍 Video OCR Hardsub Extractor** | **Ready** — Extract on-screen subtitles directly from video frames (RapidOCR) | 100% Offline ONNX Engine + Live ROI Preview |
 | **🎯 Timeline Range STT** | **Ready** — Select missed speech with `Shift + Drag` | Instant Segment Extraction & Transcription |
 | **🌐 Translation to Khmer** | **Ready** — 100% Free Google Translate + Google Gemini Flash API | Cloud API (Instant) |
 | **🗣️ Multi-Character Dubbing**| **Ready** — Edge-TTS Neural voices (`Piseth`, `Sreymom`, Elder, Child, Villain) | Auto Lip-Sync & Pitch-Preserved Speed Fit |
@@ -143,12 +144,21 @@ graph TD
   - **Draggable Boundary Handles**: Drag the left or right edges to fine-tune start/end timestamps down to milliseconds.
   - `🎙️ STT Line`: One-click re-transcribe for individual selected subtitle blocks.
 
-### 2. 🎛️ CapCut-Style Unified Studio Tools Panel
+### 2. 🔍 Video OCR: Hardsub Text Extractor (100% Offline RapidOCR)
+- **Direct Video Pixel Subtitle Extraction**: Extract hardcoded Chinese, English, Thai, or foreign subtitles burned into video frames without relying on audio speech.
+- **Interactive Subtitle ROI Bounding Box**: Fine-tune the subtitle detection area with presets (`Bottom Subtitle`, `Lower Half`, `Top Header`) or custom sliders (Top Y, Left X, Width, Height).
+- **Instant Frame Test Preview**: Click `Test ROI` to see the exact cropped frame and detected text at the current cursor timestamp before running a full scan.
+- **Auto-Clustering & Temporal Merging**: Intelligent string similarity matching merges consecutive matching frames into clean subtitle intervals.
+- **Integrated Khmer Auto-Translate**: Automatically translates extracted text to Khmer via Google Translate or Gemini Flash and adds them directly to the Timeline.
+
+### 3. 🎛️ CapCut-Style Unified Studio Tools Panel
 Integrated directly beneath the video player with persistent auto-saving (`/api/settings/studio`):
 - **🔲 Blur Box (Interactive Delogo)**: Drag-and-drop on-screen blur box to conceal foreign TV station watermarks. Supports Rectangle, Rounded Box, and Oval shapes with adjustable blur strength and borders.
 - **🏷️ Watermark Branding**: Add custom logo images or styled channel text with opacity, positioning, and **Auto-Move Mode** (shifts positions every X seconds to bypass platform copyright fingerprinting).
 - **🪞 Mirror & Shield Protection**: Horizontal flip, vertical flip, degree rotation, subtle zoom (e.g. 1.03x), and video speed adjustment to avoid copyright strikes.
+- **📱 9:16 TikTok / Reels / Shorts Canvas Mode**: 1-click aspect ratio switcher between `16:9 Landscape`, `9:16 Vertical`, and `1:1 Square`. Features real-time canvas preview with Gaussian blurred background fill and seamless GPU rendering.
 - **🔊 Audio & BGM Ducking**: Dynamic audio ducking that automatically softens background music when dubbed Khmer speech plays, plus custom MP3/WAV background music track support.
+- **🎚️ Multi-Track Audio Mixer (DAW)**: Dedicated professional channel fader modal controlling Track A0 (Original Video Audio), Track B1 (Clean BGM / Music), Track A1 (Khmer Dubbed Voice), and Master Bus Output with Mute/Solo, dB indicators, animated VU meters, and presets.
 - **🎨 Subtitle Style Presets**: 1-click styles (⭐ Yellow, ⬛ Box Dark, ⚪ White, ⚡ Anime, 🏆 Gold, 🩸 Red), font size slider, and vertical position offset.
 - **🎬 Episode Badges**: Automatic episode overlay badges (e.g. `ភាគទី 01` / `EP 01`) with styled modern pills, cinema badges, and position anchors.
 - **⚡ Tools & GPU Engine**: Switch instantly between **⚡ AMD AMF Hardware GPU Acceleration (`h264_amf`)** and **🖥️ CPU Software Encoding (`libx264`)**.

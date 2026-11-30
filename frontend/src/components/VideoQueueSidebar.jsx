@@ -790,29 +790,6 @@ export default function VideoQueueSidebar({
             >
               🎙️ Dub ({selectedQueueIds.length})
             </button>
-
-            <button
-              onClick={() => onBatchRenderAll && onBatchRenderAll(selectedQueueIds)}
-              disabled={queue.length === 0 || selectedQueueIds.length === 0}
-              style={{
-                fontSize: '10px',
-                fontWeight: 700,
-                color: selectedQueueIds.length > 0 ? '#ffffff' : '#6b7280',
-                background: selectedQueueIds.length > 0 ? 'linear-gradient(135deg, #ef4444 0%, #ea580c 100%)' : '#374151',
-                padding: '3px 8px',
-                borderRadius: '5px',
-                border: 'none',
-                cursor: selectedQueueIds.length === 0 ? 'not-allowed' : 'pointer',
-                display: 'flex',
-                alignItems: 'center',
-                gap: '3px',
-                boxShadow: selectedQueueIds.length > 0 ? '0 2px 8px rgba(239, 68, 68, 0.3)' : 'none',
-                transition: 'all 0.15s ease'
-              }}
-              title={`One-Click Batch Render: Auto STT + TTS + Burn Subtitles & Mute foreign voice -> Export MP4s to folder${subSettings?.enableDelogo ? ' [Shape Blur Censorship: ACTIVE]' : ''}`}
-            >
-              <Flame size={10} /> Render ({selectedQueueIds.length})
-            </button>
           </div>
         )}
       </div>

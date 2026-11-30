@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef, useMemo } from 'react';
-import { Download, Flame, X, Check, FileText, FolderCheck, HardDrive, Trash2, Type, Sliders, Eye, Upload, Image as ImageIcon, Layers, ArrowUp, ArrowDown, Plus, Film, Loader2, FolderOpen, Play, Pause, Volume2, VolumeX, CheckCircle2, Shield, EyeOff, Music, Sparkles, Move, Square, Circle, Scissors, Clock, RefreshCw, ArrowUpDown, FlipHorizontal, FlipVertical, RotateCw, Bookmark, Clapperboard, Video, Tag } from 'lucide-react';
+import { Download, Flame, X, Check, FileText, FolderCheck, HardDrive, Trash2, Type, Sliders, Eye, Upload, Image as ImageIcon, Layers, ArrowUp, ArrowDown, Plus, Film, Loader2, FolderOpen, Play, Pause, Volume2, VolumeX, CheckCircle2, Shield, EyeOff, Music, Sparkles, Move, Square, Circle, Scissors, Clock, RefreshCw, ArrowUpDown, FlipHorizontal, FlipVertical, RotateCw, Bookmark, Clapperboard, Video, Tag, ChevronDown } from 'lucide-react';
 import { downloadFile, openFileLocation } from '../utils/file_downloader';
 
 export default function ExportModal({
@@ -28,7 +28,9 @@ export default function ExportModal({
   const [batchOutputMode, setBatchOutputMode] = useState('separate'); // 'separate' or 'combine'
   const [combinedTitle, setCombinedTitle] = useState('');
 
-  const [activeTab, setActiveTab] = useState(type && type !== 'burn' ? type : 'merge');
+  const [activeTab, setActiveTab] = useState(type && type !== 'burn' ? type : 'burn');
+  const [renderDropdownOpen, setRenderDropdownOpen] = useState(false);
+  const [selectedRenderMode, setSelectedRenderMode] = useState('single'); // 'single' | 'batch_all' | 'combine_all'
 
   const formatTime = (seconds) => {
     if (isNaN(seconds) || seconds < 0) return '00:00';
@@ -82,9 +84,9 @@ export default function ExportModal({
     if (activeTab === 'merge' && mergeFiles.length === 0 && queue && queue.length > 0) {
       const initial = queue.map((v, i) => ({
         id: 'q_' + (v.id || i),
-        name: v.name || v.serverFilename || `Episode_${i + 1}`,
-        filename: v.serverFilename || v.name,
-        source: 'queue',
+        name: v.export_filename ? `[Dubbed] ${v.export_filename}` : (v.name || v.serverFilename || `Episode_${i + 1}`),
+        filename: v.export_filename || v.serverFilename || v.name,
+        source: v.export_filename ? 'export' : 'queue',
         sizeMb: null
       }));
       setMergeFiles(initial);
@@ -359,6 +361,7 @@ export default function ExportModal({
       if (subSettings.antiCopyrightSpeed !== undefined) setAntiCopyrightSpeed(subSettings.antiCopyrightSpeed);
       if (subSettings.smartDucking !== undefined) setSmartDucking(subSettings.smartDucking);
       if (subSettings.duckingVol !== undefined) setDuckingVol(subSettings.duckingVol);
+      if (subSettings.muteOriginalAudio !== undefined) setMuteOriginalAudio(subSettings.muteOriginalAudio);
       if (subSettings.useAmfGpu !== undefined) setUseAmfGpu(subSettings.useAmfGpu);
     }
   }, [subSettings]);
@@ -1206,7 +1209,7 @@ export default function ExportModal({
       burn_subtitles: subtitleMode !== 'none',
       use_translation: subtitleMode === 'khmer',
       include_dubbing: includeDubbing,
-      mute_original_audio: includeDubbing ? muteOriginalAudio : false,
+      mute_original_audio: includeDubbing ? (subSettings?.muteOriginalAudio !== undefined ? Boolean(subSettings.muteOriginalAudio) : muteOriginalAudio) : false,
       add_logo_watermark: addLogoWatermark,
       watermark_custom_path: (watermarkSource === 'custom' && customLogoPath) ? customLogoPath : null,
       watermark_custom_file: (watermarkSource === 'custom' && customLogoFile) ? customLogoFile : null,
@@ -1215,6 +1218,8 @@ export default function ExportModal({
       watermark_opacity: watermarkOpacity / 100,
       watermark_margin: watermarkMargin,
       background_ducking_volume: duckingVol / 100,
+      original_audio_volume: subSettings?.originalAudioVolume !== undefined ? (subSettings.originalAudioVolume > 1.5 ? subSettings.originalAudioVolume / 100 : subSettings.originalAudioVolume) : 1.0,
+      dubbing_volume: subSettings?.dubbingVolume !== undefined ? (subSettings.dubbingVolume > 1.5 ? subSettings.dubbingVolume / 100 : subSettings.dubbingVolume) : 1.0,
       smart_ducking: smartDucking,
       bgm_crossfade: bgmCrossfade,
       bgm_fade_in: parseFloat(bgmFadeIn) || 2.0,
@@ -1321,6 +1326,27 @@ export default function ExportModal({
             <div style={{ display: 'flex', gap: '4px', backgroundColor: 'var(--bg-base)', padding: '3px', borderRadius: '8px', border: '1px solid var(--border-color)' }}>
               <button
                 type="button"
+                onClick={() => setActiveTab('burn')}
+                style={{
+                  padding: '4px 10px',
+                  borderRadius: '6px',
+                  fontSize: '11px',
+                  fontWeight: 600,
+                  cursor: 'pointer',
+                  border: 'none',
+                  backgroundColor: activeTab === 'burn' ? 'rgba(239, 68, 68, 0.2)' : 'transparent',
+                  color: activeTab === 'burn' ? '#f87171' : 'var(--text-muted)',
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: '5px'
+                }}
+              >
+                <Flame size={12} />
+                <span>Render Video</span>
+              </button>
+
+              <button
+                type="button"
                 onClick={() => setActiveTab('merge')}
                 style={{
                   padding: '4px 10px',
@@ -1400,7 +1426,347 @@ export default function ExportModal({
           }}
         >
 
-        {activeTab === 'merge' ? (
+        {activeTab === 'burn' ? (
+          /* ================= Unified One-Click Render Video Studio ================= */
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
+            {/* Banner / Info */}
+            <div
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                padding: '12px 14px',
+                backgroundColor: 'rgba(239, 68, 68, 0.08)',
+                border: '1px solid rgba(239, 68, 68, 0.25)',
+                borderRadius: '10px'
+              }}
+            >
+              <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                <div
+                  style={{
+                    width: '32px',
+                    height: '32px',
+                    borderRadius: '8px',
+                    backgroundColor: 'rgba(239, 68, 68, 0.2)',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    color: '#f87171'
+                  }}
+                >
+                  <Flame size={18} />
+                </div>
+                <div>
+                  <div style={{ fontSize: '13px', fontWeight: 600, color: 'var(--text-bright)' }}>
+                    Unified Video Render Studio (Hardsub & Dubbing)
+                  </div>
+                  <div style={{ fontSize: '11px', color: 'var(--text-muted)' }}>
+                    Render video with burned subtitles, neural Khmer voiceover, 9:16 vertical canvas & AMF GPU acceleration.
+                  </div>
+                </div>
+              </div>
+              <div style={{ fontSize: '12px', fontWeight: 600, color: '#f87171', backgroundColor: 'rgba(239, 68, 68, 0.15)', padding: '4px 8px', borderRadius: '6px' }}>
+                {queue && queue.length > 0 ? `${queue.length} Episodes in Queue` : '1 Video Active'}
+              </div>
+            </div>
+
+            {/* Quick Status Cards */}
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: '10px' }}>
+              <div style={{ backgroundColor: 'var(--bg-base)', border: '1px solid var(--border-color)', borderRadius: '8px', padding: '10px' }}>
+                <div style={{ fontSize: '10px', color: 'var(--text-muted)' }}>Aspect Ratio</div>
+                <div style={{ fontSize: '13px', fontWeight: 700, color: '#ec4899', marginTop: '2px' }}>
+                  {subSettings?.videoAspect || '16:9'}
+                </div>
+              </div>
+              <div style={{ backgroundColor: 'var(--bg-base)', border: '1px solid var(--border-color)', borderRadius: '8px', padding: '10px' }}>
+                <div style={{ fontSize: '10px', color: 'var(--text-muted)' }}>Subtitles</div>
+                <div style={{ fontSize: '13px', fontWeight: 700, color: '#38bdf8', marginTop: '2px' }}>
+                  {subtitles.length} Lines
+                </div>
+              </div>
+              <div style={{ backgroundColor: 'var(--bg-base)', border: '1px solid var(--border-color)', borderRadius: '8px', padding: '10px' }}>
+                <div style={{ fontSize: '10px', color: 'var(--text-muted)' }}>Audio Dubbing</div>
+                <div style={{ fontSize: '13px', fontWeight: 700, color: '#34d399', marginTop: '2px' }}>
+                  {subtitles.some(s => s.audio_url || s.audio_status === 'ready') ? 'Voice Ready 🎙️' : 'Auto-Generate'}
+                </div>
+              </div>
+              <div style={{ backgroundColor: 'var(--bg-base)', border: '1px solid var(--border-color)', borderRadius: '8px', padding: '10px' }}>
+                <div style={{ fontSize: '10px', color: 'var(--text-muted)' }}>GPU Acceleration</div>
+                <div style={{ fontSize: '13px', fontWeight: 700, color: '#fbbf24', marginTop: '2px' }}>
+                  ⚡ AMD AMF
+                </div>
+              </div>
+            </div>
+
+            {/* Video Queue Preview List */}
+            {queue && queue.length > 1 && (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                <div style={{ fontSize: '12px', fontWeight: 600, color: 'var(--text-secondary)' }}>
+                  វីដេអូទាំងអស់ក្នុង Queue ({queue.length} ភាគ) ៖
+                </div>
+                <div
+                  style={{
+                    maxHeight: '160px',
+                    overflowY: 'auto',
+                    backgroundColor: 'var(--bg-base)',
+                    border: '1px solid var(--border-color)',
+                    borderRadius: '8px',
+                    padding: '6px'
+                  }}
+                >
+                  {queue.map((item, idx) => (
+                    <div
+                      key={item.id || idx}
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        padding: '6px 10px',
+                        borderRadius: '6px',
+                        backgroundColor: 'rgba(255, 255, 255, 0.02)',
+                        marginBottom: '4px',
+                        fontSize: '11px'
+                      }}
+                    >
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '8px', overflow: 'hidden' }}>
+                        <span style={{ color: '#94a3b8', fontFamily: 'monospace', minWidth: '22px' }}>#{idx + 1}</span>
+                        <span style={{ fontWeight: 500, color: 'var(--text-bright)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                          {item.name || item.serverFilename}
+                        </span>
+                      </div>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexShrink: 0 }}>
+                        <span style={{ fontSize: '10px', color: '#94a3b8' }}>{formatTime(item.duration)}</span>
+                        {item.export_filename ? (
+                          <span style={{ fontSize: '10px', color: '#34d399', backgroundColor: 'rgba(16, 185, 129, 0.15)', padding: '2px 6px', borderRadius: '4px' }}>
+                            ✓ Rendered
+                          </span>
+                        ) : (
+                          <span style={{ fontSize: '10px', color: '#38bdf8', backgroundColor: 'rgba(56, 189, 248, 0.15)', padding: '2px 6px', borderRadius: '4px' }}>
+                            Ready
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {/* UNIFIED RENDER BUTTON WITH DROPDOWN */}
+            <div style={{ marginTop: '12px', padding: '16px', backgroundColor: 'rgba(0, 0, 0, 0.25)', borderRadius: '10px', border: '1px solid var(--border-color)', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '2px' }}>
+                <div style={{ fontSize: '12px', fontWeight: 600, color: 'var(--text-bright)' }}>
+                  ជ្រើសរើសរបៀប Render (Select Render Mode):
+                </div>
+                <div style={{ fontSize: '11px', color: 'var(--text-muted)' }}>
+                  {selectedRenderMode === 'single' && '⚡ Render តែវីដេអូភាគនេះ (Render Active Video Only)'}
+                  {selectedRenderMode === 'batch_all' && `🚀 Render គ្រប់ភាគទាំងអស់ក្នុង Queue (${queue.length} Videos) ជា File ដាច់ដោយឡែក`}
+                  {selectedRenderMode === 'combine_all' && `🎞️ Render គ្រប់ភាគទាំងអស់ និងតភ្ជាប់ចូលគ្នាជា ១ រឿងពេញ (Full Movie)`}
+                </div>
+              </div>
+
+              {/* Single Unified Button with Dropdown */}
+              <div style={{ position: 'relative', display: 'flex', alignItems: 'center' }}>
+                <div
+                  style={{
+                    display: 'flex',
+                    alignItems: 'stretch',
+                    borderRadius: '8px',
+                    overflow: 'hidden',
+                    background: isProcessing || isBatchRendering
+                      ? '#1e3a8a'
+                      : 'linear-gradient(135deg, #ef4444 0%, #ea580c 100%)',
+                    boxShadow: '0 4px 14px rgba(239, 68, 68, 0.4)'
+                  }}
+                >
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (selectedRenderMode === 'combine_all') {
+                        if (onBatchRender) onBatchRender({ combine_into_one: true, batch_output_mode: 'combine' });
+                      } else if (selectedRenderMode === 'batch_all') {
+                        if (onBatchRender) onBatchRender();
+                      } else {
+                        handleExecuteBurn();
+                      }
+                      onClose();
+                    }}
+                    disabled={isProcessing || isBatchRendering}
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: '6px',
+                      padding: '9px 14px',
+                      fontSize: '12px',
+                      fontWeight: 700,
+                      cursor: isProcessing || isBatchRendering ? 'not-allowed' : 'pointer',
+                      border: 'none',
+                      background: 'transparent',
+                      color: '#ffffff'
+                    }}
+                  >
+                    {(isProcessing || isBatchRendering) ? (
+                      <>
+                        <Loader2 size={14} className="animate-spin" />
+                        <span>Rendering...</span>
+                      </>
+                    ) : (
+                      <>
+                        <Flame size={14} />
+                        <span>
+                          {selectedRenderMode === 'single' && 'One-Click Render Video Only'}
+                          {selectedRenderMode === 'batch_all' && `Render All Queue (${queue.length})`}
+                          {selectedRenderMode === 'combine_all' && 'Render & Combine All Videos'}
+                        </span>
+                      </>
+                    )}
+                  </button>
+
+                  {/* Dropdown Toggle Caret */}
+                  <button
+                    type="button"
+                    onClick={() => setRenderDropdownOpen((prev) => !prev)}
+                    disabled={isProcessing || isBatchRendering}
+                    style={{
+                      padding: '0 10px',
+                      background: 'rgba(0, 0, 0, 0.2)',
+                      border: 'none',
+                      borderLeft: '1px solid rgba(255, 255, 255, 0.2)',
+                      color: '#ffffff',
+                      cursor: isProcessing || isBatchRendering ? 'not-allowed' : 'pointer',
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'center'
+                    }}
+                    title="Choose Render Mode"
+                  >
+                    <ChevronDown size={14} />
+                  </button>
+                </div>
+
+                {/* Dropdown Menu Popup */}
+                {renderDropdownOpen && (
+                  <div
+                    style={{
+                      position: 'absolute',
+                      bottom: 'calc(100% + 8px)',
+                      right: 0,
+                      minWidth: '310px',
+                      backgroundColor: 'var(--bg-panel, #1e222b)',
+                      border: '1px solid var(--border-color, #2d3343)',
+                      borderRadius: '8px',
+                      padding: '6px',
+                      boxShadow: '0 12px 30px rgba(0, 0, 0, 0.7)',
+                      zIndex: 99999,
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: '4px'
+                    }}
+                  >
+                    {/* Option 1: Render video only */}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSelectedRenderMode('single');
+                        setRenderDropdownOpen(false);
+                        handleExecuteBurn();
+                        onClose();
+                      }}
+                      style={{
+                        display: 'flex',
+                        alignItems: 'flex-start',
+                        gap: '8px',
+                        padding: '8px 10px',
+                        borderRadius: '6px',
+                        border: selectedRenderMode === 'single' ? '1px solid rgba(239, 68, 68, 0.4)' : 'none',
+                        backgroundColor: selectedRenderMode === 'single' ? 'rgba(239, 68, 68, 0.15)' : 'transparent',
+                        color: '#f1f5f9',
+                        textAlign: 'left',
+                        cursor: 'pointer'
+                      }}
+                    >
+                      <div style={{ color: '#f87171', marginTop: '2px' }}>⚡</div>
+                      <div>
+                        <div style={{ fontSize: '11px', fontWeight: 700, color: '#f87171' }}>
+                          Render video only (ភាគនេះប៉ុណ្ណោះ)
+                        </div>
+                        <div style={{ fontSize: '10px', color: '#94a3b8' }}>
+                          Render តែវីដេអូដែលកំពុងបើកនៅលើអេក្រង់បច្ចុប្បន្ន
+                        </div>
+                      </div>
+                    </button>
+
+                    {/* Option 2: Render all queue */}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSelectedRenderMode('batch_all');
+                        setRenderDropdownOpen(false);
+                        if (onBatchRender) onBatchRender();
+                        onClose();
+                      }}
+                      style={{
+                        display: 'flex',
+                        alignItems: 'flex-start',
+                        gap: '8px',
+                        padding: '8px 10px',
+                        borderRadius: '6px',
+                        border: selectedRenderMode === 'batch_all' ? '1px solid rgba(16, 185, 129, 0.4)' : 'none',
+                        backgroundColor: selectedRenderMode === 'batch_all' ? 'rgba(16, 185, 129, 0.15)' : 'transparent',
+                        color: '#f1f5f9',
+                        textAlign: 'left',
+                        cursor: 'pointer'
+                      }}
+                    >
+                      <div style={{ color: '#34d399', marginTop: '2px' }}>🚀</div>
+                      <div>
+                        <div style={{ fontSize: '11px', fontWeight: 700, color: '#34d399' }}>
+                          Render all queue (Render គ្រប់ភាគទាំងអស់)
+                        </div>
+                        <div style={{ fontSize: '10px', color: '#94a3b8' }}>
+                          Render គ្រប់ភាគទាំងអស់ក្នុង Queue ({queue.length} ភាគ) ជា File ដាច់ដោយឡែក
+                        </div>
+                      </div>
+                    </button>
+
+                    {/* Option 3: Render video and combine all video */}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSelectedRenderMode('combine_all');
+                        setRenderDropdownOpen(false);
+                        if (onBatchRender) onBatchRender({ combine_into_one: true, batch_output_mode: 'combine' });
+                        onClose();
+                      }}
+                      style={{
+                        display: 'flex',
+                        alignItems: 'flex-start',
+                        gap: '8px',
+                        padding: '8px 10px',
+                        borderRadius: '6px',
+                        border: selectedRenderMode === 'combine_all' ? '1px solid rgba(139, 92, 246, 0.4)' : 'none',
+                        backgroundColor: selectedRenderMode === 'combine_all' ? 'rgba(139, 92, 246, 0.15)' : 'transparent',
+                        color: '#f1f5f9',
+                        textAlign: 'left',
+                        cursor: 'pointer'
+                      }}
+                    >
+                      <div style={{ color: '#a78bfa', marginTop: '2px' }}>🎞️</div>
+                      <div>
+                        <div style={{ fontSize: '11px', fontWeight: 700, color: '#c4b5fd' }}>
+                          Render video and combine all video (ផ្គុំជា ១ រឿងពេញ)
+                        </div>
+                        <div style={{ fontSize: '10px', color: '#94a3b8' }}>
+                          Render គ្រប់ភាគទាំងអស់ និងតភ្ជាប់ចូលគ្នាជា ១ វីដេអូវែងតែមួយ (Full Movie)
+                        </div>
+                      </div>
+                    </button>
+                  </div>
+                )}
+              </div>
+            </div>
+          </div>
+        ) : activeTab === 'merge' ? (
           /* ================= Merge / Concat Files Form ================= */
           <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
             {/* Banner / Info */}

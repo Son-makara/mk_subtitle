@@ -467,6 +467,18 @@ def render_and_burn_video(req: VideoBurnRequest) -> str:
                 filter_chains.append(f"[{dubbed_in}:a]atempo={spd:.3f}[dubbed_spd]")
                 dubbed_a_in = "[dubbed_spd]"
 
+    # Apply Master Channel Strip Volume Levels from Multi-Track Audio Mixer
+    orig_vol = max(0.0, min(float(getattr(req, "original_audio_volume", 1.0) or 1.0), 3.0))
+    dub_vol = max(0.0, min(float(getattr(req, "dubbing_volume", 1.0) or 1.0), 3.0))
+
+    if has_orig_audio and keep_original_audio and abs(orig_vol - 1.0) > 0.01:
+        filter_chains.append(f"{orig_a_in}volume={orig_vol:.2f}[orig_scaled]")
+        orig_a_in = "[orig_scaled]"
+
+    if dubbed_in is not None and abs(dub_vol - 1.0) > 0.01:
+        filter_chains.append(f"{dubbed_a_in}volume={dub_vol:.2f}[dub_scaled]")
+        dubbed_a_in = "[dub_scaled]"
+
     if dubbed_in is not None and bgm_in is not None:
         if keep_original_audio:
             if use_smart_ducking:
