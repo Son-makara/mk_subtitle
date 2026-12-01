@@ -675,73 +675,80 @@ export default function VideoQueueSidebar({
         style={{
           padding: '0 10px 8px 10px',
           display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'space-between',
+          flexDirection: 'column',
+          gap: '6px',
           fontSize: '11px',
           color: '#9ca3af',
           borderBottom: '1px solid #1f2937'
         }}
       >
-        <label
+        <div
           style={{
             display: 'flex',
             alignItems: 'center',
-            gap: '5px',
-            cursor: queue.length === 0 ? 'not-allowed' : 'pointer',
-            userSelect: 'none'
+            justifyContent: 'space-between',
+            gap: '6px'
           }}
-          title={isAllSelected ? 'Deselect all videos' : 'Select all videos'}
         >
-          <input
-            type="checkbox"
-            checked={isAllSelected}
-            disabled={queue.length === 0}
-            onChange={toggleSelectAll}
+          <label
             style={{
-              accentColor: '#ef4444',
+              display: 'flex',
+              alignItems: 'center',
+              gap: '5px',
               cursor: queue.length === 0 ? 'not-allowed' : 'pointer',
-              width: '13px',
-              height: '13px'
+              userSelect: 'none'
             }}
-          />
-          <span style={{ color: selectedQueueIds.length > 0 ? '#e5e7eb' : '#6b7280', fontWeight: 600, fontSize: '10px' }}>
-            {selectedQueueIds.length === queue.length && queue.length > 0
-              ? `All (${queue.length})`
-              : `${selectedQueueIds.length}/${queue.length}`}
-          </span>
-        </label>
-
-        {isBatchProcessing || isBatchRendering ? (
-          <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-            <span style={{ fontSize: '10px', color: '#f59e0b', display: 'flex', alignItems: 'center', gap: '3px', fontWeight: 600 }}>
-              <RefreshCw size={10} className="animate-spin" />
-              {isBatchRendering ? 'Rendering...' : 'Processing...'}
+            title={isAllSelected ? 'Deselect all videos' : 'Select all videos'}
+          >
+            <input
+              type="checkbox"
+              checked={isAllSelected}
+              disabled={queue.length === 0}
+              onChange={toggleSelectAll}
+              style={{
+                accentColor: '#ef4444',
+                cursor: queue.length === 0 ? 'not-allowed' : 'pointer',
+                width: '13px',
+                height: '13px'
+              }}
+            />
+            <span style={{ color: selectedQueueIds.length > 0 ? '#e5e7eb' : '#6b7280', fontWeight: 600, fontSize: '10px' }}>
+              {selectedQueueIds.length === queue.length && queue.length > 0
+                ? `All (${queue.length})`
+                : `${selectedQueueIds.length}/${queue.length}`}
             </span>
-            {onCancelBatch && (
-              <button
-                onClick={onCancelBatch}
-                style={{
-                  fontSize: '10px',
-                  fontWeight: 600,
-                  color: '#f87171',
-                  backgroundColor: 'rgba(239, 68, 68, 0.15)',
-                  border: '1px solid rgba(239, 68, 68, 0.4)',
-                  padding: '2px 6px',
-                  borderRadius: '4px',
-                  cursor: 'pointer',
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: '3px'
-                }}
-                title="Stop batch processing"
-              >
-                <Square size={9} fill="#f87171" /> Stop
-              </button>
-            )}
-          </div>
-        ) : (
-          <div style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
-            {/* Shape Blur quick indicator / toggle */}
+          </label>
+
+          {isBatchProcessing || isBatchRendering ? (
+            <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+              <span style={{ fontSize: '10px', color: '#f59e0b', display: 'flex', alignItems: 'center', gap: '3px', fontWeight: 600 }}>
+                <RefreshCw size={10} className="animate-spin" />
+                {isBatchRendering ? 'Rendering...' : 'Processing...'}
+              </span>
+              {onCancelBatch && (
+                <button
+                  onClick={onCancelBatch}
+                  style={{
+                    fontSize: '10px',
+                    fontWeight: 600,
+                    color: '#f87171',
+                    backgroundColor: 'rgba(239, 68, 68, 0.15)',
+                    border: '1px solid rgba(239, 68, 68, 0.4)',
+                    padding: '2px 6px',
+                    borderRadius: '4px',
+                    cursor: 'pointer',
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: '3px'
+                  }}
+                  title="Stop batch processing"
+                >
+                  <Square size={9} fill="#f87171" /> Stop
+                </button>
+              )}
+            </div>
+          ) : (
+            /* Shape Blur quick indicator / toggle */
             <button
               type="button"
               onClick={() => {
@@ -768,27 +775,61 @@ export default function VideoQueueSidebar({
               <EyeOff size={10} style={{ color: subSettings?.enableDelogo ? '#f59e0b' : 'inherit' }} />
               <span>{subSettings?.enableDelogo ? 'Blur ON' : 'Blur OFF'}</span>
             </button>
+          )}
+        </div>
 
+        {!isBatchProcessing && !isBatchRendering && (
+          <div style={{ display: 'flex', alignItems: 'center', gap: '5px' }}>
             <button
-              onClick={() => onBatchProcessAll(selectedQueueIds)}
+              type="button"
+              onClick={() => onBatchProcessAll(selectedQueueIds, 'subtitles')}
               disabled={queue.length === 0 || selectedQueueIds.length === 0}
               style={{
+                flex: 1,
+                fontSize: '10px',
+                fontWeight: 600,
+                color: selectedQueueIds.length > 0 ? '#60a5fa' : '#6b7280',
+                backgroundColor: selectedQueueIds.length > 0 ? 'rgba(59, 130, 246, 0.12)' : 'rgba(31, 41, 55, 0.4)',
+                padding: '4px 6px',
+                borderRadius: '5px',
+                border: selectedQueueIds.length > 0 ? '1px solid rgba(59, 130, 246, 0.35)' : '1px solid rgba(75, 85, 99, 0.3)',
+                cursor: queue.length === 0 || selectedQueueIds.length === 0 ? 'not-allowed' : 'pointer',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                gap: '3px',
+                whiteSpace: 'nowrap',
+                transition: 'all 0.15s ease'
+              }}
+              title="1. Transcribe & Translate selected videos to Khmer"
+            >
+              📝 1. Trans+Kh ({selectedQueueIds.length})
+            </button>
+
+            <button
+              type="button"
+              onClick={() => onBatchProcessAll(selectedQueueIds, 'audio')}
+              disabled={queue.length === 0 || selectedQueueIds.length === 0}
+              style={{
+                flex: 1,
                 fontSize: '10px',
                 fontWeight: 600,
                 color: selectedQueueIds.length > 0 ? '#c084fc' : '#6b7280',
-                backgroundColor: selectedQueueIds.length > 0 ? 'rgba(168, 85, 247, 0.12)' : 'transparent',
-                padding: '3px 6px',
+                backgroundColor: selectedQueueIds.length > 0 ? 'rgba(168, 85, 247, 0.12)' : 'rgba(31, 41, 55, 0.4)',
+                padding: '4px 6px',
                 borderRadius: '5px',
-                border: selectedQueueIds.length > 0 ? '1px solid rgba(168, 85, 247, 0.3)' : '1px solid transparent',
-                cursor: selectedQueueIds.length === 0 ? 'not-allowed' : 'pointer',
+                border: selectedQueueIds.length > 0 ? '1px solid rgba(168, 85, 247, 0.35)' : '1px solid rgba(75, 85, 99, 0.3)',
+                cursor: queue.length === 0 || selectedQueueIds.length === 0 ? 'not-allowed' : 'pointer',
                 display: 'flex',
                 alignItems: 'center',
+                justifyContent: 'center',
                 gap: '3px',
+                whiteSpace: 'nowrap',
                 transition: 'all 0.15s ease'
               }}
-              title="Run Whisper STT, Khmer translation & Edge-TTS Dubbing for selected"
+              title="2. Generate Khmer Audio for selected videos"
             >
-              🎙️ Dub ({selectedQueueIds.length})
+              🎙️ 2. Audio ({selectedQueueIds.length})
             </button>
           </div>
         )}

@@ -1,6 +1,7 @@
 import os
 import re
 import asyncio
+import unicodedata
 import uuid
 import subprocess
 import edge_tts
@@ -11,6 +12,20 @@ from ..config import AUDIO_CACHE_DIR, FFMPEG_PATH, FFPROBE_PATH, SUBPROCESS_FLAG
 from ..models.subtitle import SubtitleItem
 
 CHINESE_CHAR_REGEX = re.compile(r'[\u4e00-\u9fff]')
+
+
+def _has_speakable_text(text: str) -> bool:
+    """Returns True if text contains at least one Unicode letter or digit."""
+    return any(unicodedata.category(ch)[0] in ("L", "N") for ch in (text or ""))
+
+
+def _cleanup_empty_file(path: Path) -> None:
+    """Removes zero-byte partial files left behind after failed TTS writes."""
+    try:
+        if path.exists() and path.stat().st_size == 0:
+            path.unlink()
+    except Exception:
+        pass
 
 # Curated popular voices with readable labels
 CURATED_VOICES = [
@@ -262,8 +277,8 @@ async def generate_speech_for_text(
     # Remove special quotes and invisible control characters that can cause Edge-TTS WebSocket drops
     clean_text = re.sub(r'[《》“”"\'…—•\u200b\u200c\ufeff]', ' ', clean_text)
     clean_text = re.sub(r'\s+', ' ', clean_text).strip()
-    if not clean_text:
-        clean_text = text.strip() or "..."
+    if not _has_speakable_text(clean_text):
+        raise ValueError("Subtitle text has no speakable characters.")
 
     # Resolve character voice profile if gender is specified (Elder Male, Grandma, Child, Villain, etc.)
     if gender in VOICE_PROFILES:
@@ -289,31 +304,33 @@ async def generate_speech_for_text(
         edge_ok = False
         last_error = None
 
-        for attempt in range(4):
+        for attempt in range(3):
+            # Fall back to neutral rate/pitch on retries in case modulation triggers handshake drops
+            cur_rate = rate if attempt == 0 else "+0%"
+            cur_pitch = pitch if attempt == 0 else "+0Hz"
             try:
-                communicate = edge_tts.Communicate(text=clean_text, voice=voice, rate=rate, pitch=pitch, volume=volume)
+                communicate = edge_tts.Communicate(
+                    text=clean_text,
+                    voice=voice,
+                    rate=cur_rate,
+                    pitch=cur_pitch,
+                    volume=volume
+                )
                 # Strict 12.0s timeout per line to prevent infinite hang on throttled/stalled Microsoft WebSockets
                 await asyncio.wait_for(communicate.save(str(raw_path)), timeout=12.0)
+                if not raw_path.exists() or raw_path.stat().st_size == 0:
+                    raise RuntimeError("Edge-TTS produced an empty audio file")
                 edge_ok = True
                 break
             except (asyncio.TimeoutError, TimeoutError) as te:
                 last_error = te
-                print(f"Notice: Edge-TTS line timeout (attempt {attempt + 1}/4) for '{clean_text[:20]}...', retrying...")
+                _cleanup_empty_file(raw_path)
+                print(f"Notice: Edge-TTS line timeout (attempt {attempt + 1}/3) for '{clean_text[:20]}...', retrying...")
                 await asyncio.sleep(0.8 * (attempt + 1))
             except Exception as e:
                 last_error = e
-                # Back off on connection reset or network glitch
-                sleep_time = 0.5 * (attempt + 1)
-                await asyncio.sleep(sleep_time)
-
-                # Retry with standard rate if rate modulation caused handshake drop
-                try:
-                    communicate = edge_tts.Communicate(text=clean_text, voice=voice, rate="+0%", pitch="+0Hz", volume=volume)
-                    await asyncio.wait_for(communicate.save(str(raw_path)), timeout=12.0)
-                    edge_ok = True
-                    break
-                except Exception as e2:
-                    last_error = e2
+                _cleanup_empty_file(raw_path)
+                await asyncio.sleep(0.5 * (attempt + 1))
 
         # 3. If Edge-TTS was forcibly disconnected (WinError 10054 / network drop) and Khmer offline model is available, fallback gracefully
         if not edge_ok:
@@ -325,9 +342,11 @@ async def generate_speech_for_text(
                     generated_offline = True
                     edge_ok = True
                 except Exception as mms_err:
+                    _cleanup_empty_file(raw_path)
                     print(f"Offline MMS fallback error: {mms_err}")
 
         if not edge_ok:
+            _cleanup_empty_file(raw_path)
             raise RuntimeError(f"Edge-TTS Online voice failed ({last_error}). Please check your internet connection.")
 
     duration = get_audio_duration(str(raw_path))
@@ -460,7 +479,7 @@ async def generate_batch_tts(
                 except Exception as t_err:
                     print(f"Notice: single fallback translation error: {t_err}")
 
-            if not speech_text.strip():
+            if not _has_speakable_text(speech_text):
                 item.audio_status = "idle"
                 return item
 

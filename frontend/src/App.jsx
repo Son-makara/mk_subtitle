@@ -1065,9 +1065,73 @@ export default function App() {
     }
   };
 
-  // Batch Auto-Pilot: Sequentially Transcribe, Translate, and Dub queued videos
-  const handleBatchProcessAll = async (targetIds = null) => {
+  // Shared subtitle payload sanitizer for TTS and Translation APIs
+  const sanitizeSubtitleItems = (rawItems) =>
+    (rawItems || []).map((item, idx) => ({
+      id: String(item.id || `sub_${idx + 1}`),
+      index: typeof item.index === 'number' ? item.index : idx + 1,
+      start_time: typeof item.start_time === 'number' ? item.start_time : parseFloat(item.start_time) || 0,
+      end_time: typeof item.end_time === 'number' ? item.end_time : parseFloat(item.end_time) || 0,
+      text: item.text !== undefined && item.text !== null ? String(item.text) : '',
+      translated_text: item.translated_text || null,
+      gender: item.gender || 'Female',
+      audio_status: item.audio_status || 'idle',
+      speed: typeof item.speed === 'number' ? item.speed : 1.0,
+      speaker: item.speaker || 'Narrator'
+    }));
+
+  // Shared helper for batch Khmer TTS generation (avoids duplicated payloads and error handling)
+  const requestTtsBatch = async (
+    rawItems,
+    { useTranslation = true, engine = ttsEngine || 'edge-tts', timeoutMs = 0, throwOnAllFailed = true } = {}
+  ) => {
+    const sanitizedItems = sanitizeSubtitleItems(rawItems);
+
+    const reqOptions = {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        items: sanitizedItems,
+        use_translation: useTranslation,
+        voice_male: 'km-KH-PisethNeural',
+        voice_female: 'km-KH-SreymomNeural',
+        auto_fit: true,
+        engine
+      })
+    };
+
+    const res = timeoutMs > 0
+      ? await fetchWithTimeout('/api/tts/generate-batch', reqOptions, timeoutMs)
+      : await fetch('/api/tts/generate-batch', reqOptions);
+
+    if (!res.ok) {
+      const errData = await res.json().catch(() => ({}));
+      throw new Error(extractErrorMessage(errData, `TTS server returned error ${res.status}`));
+    }
+
+    const data = await res.json();
+    const resultItems = data?.items || [];
+
+    if (throwOnAllFailed && resultItems.length > 0) {
+      const hasSpeakable = resultItems.some((it) => {
+        const txt = (useTranslation && it.translated_text ? it.translated_text : it.text) || '';
+        return /[\p{L}\p{N}]/u.test(txt);
+      });
+      const hasAnyReady = resultItems.some((it) => it.audio_url || it.audio_status === 'ready');
+      if (hasSpeakable && !hasAnyReady) {
+        throw new Error('Audio generation failed for all subtitle lines. Please check your internet connection or switch TTS engine.');
+      }
+    }
+
+    return resultItems;
+  };
+
+  // Batch Auto-Pilot: Sequentially Transcribe/Translate ('subtitles'), Generate Audio ('audio'), or Both ('all')
+  const handleBatchProcessAll = async (targetIds = null, mode = 'all') => {
     if (isBatchProcessing || videoQueue.length === 0) return;
+
+    const runSubtitles = mode === 'subtitles' || mode === 'all';
+    const runAudio = mode === 'audio' || mode === 'all';
 
     // Filter queue to targetIds if specified (from tick boxes), or all items in queue
     const idsToRun = Array.isArray(targetIds) && targetIds.length > 0
@@ -1082,7 +1146,22 @@ export default function App() {
 
     batchCancelRef.current = false;
     setIsBatchProcessing(true);
-    setStatusMessage(`Starting Batch Auto-Pilot for ${itemsToProcess.length} videos...`);
+    const modeLabel = mode === 'subtitles'
+      ? 'Transcribe & Translate'
+      : mode === 'audio'
+      ? 'Generate Audio'
+      : 'Batch Auto-Pilot';
+    setStatusMessage(`Starting ${modeLabel} for ${itemsToProcess.length} videos...`);
+
+    const syncActiveWorkspace = (videoId, nextItems) => {
+      setActiveVideoId((currActive) => {
+        if (currActive === videoId) {
+          setSubtitles(nextItems);
+          setSelectedIds(nextItems.map((it) => it.id));
+        }
+        return currActive;
+      });
+    };
 
     for (let i = 0; i < itemsToProcess.length; i++) {
       if (batchCancelRef.current) {
@@ -1093,50 +1172,114 @@ export default function App() {
       const currentItem = itemsToProcess[i];
       const vidName = currentItem.name || currentItem.serverFilename;
 
-      let items = currentItem.subtitles || [];
+      // Use live workspace subtitles when processing the currently active video
+      let items = (currentItem.id === activeVideoId && subtitles && subtitles.length > 0)
+        ? subtitles
+        : (currentItem.subtitles || []);
       const hasSubtitles = items.length > 0;
-      const hasVoice = hasSubtitles && items.some((it) => it.audio_url || it.audio_status === 'ready');
+      const needsTranslation = hasSubtitles && items.some(
+        (it) => (it.text && String(it.text).trim()) && !(it.translated_text && String(it.translated_text).trim())
+      );
+      const hasSpeakableLines = hasSubtitles && items.some((it) => {
+        const txt = (it.translated_text || it.text || '');
+        return /[\p{L}\p{N}]/u.test(txt);
+      });
+      const allSpeakableHaveAudio = hasSubtitles && (!hasSpeakableLines || items.every((it) => {
+        const txt = (it.translated_text || it.text || '');
+        return !/[\p{L}\p{N}]/u.test(txt) || it.audio_url || it.audio_status === 'ready';
+      }));
 
-      // If user selected this video and it ALREADY has both subtitles and dubbed audio, skip to save time
-      if (hasSubtitles && hasVoice) {
+      // Skip already-completed items for the requested stage to avoid duplicate work
+      if (mode === 'subtitles' && hasSubtitles && !needsTranslation) {
+        continue;
+      }
+      if (mode === 'audio' && allSpeakableHaveAudio) {
+        continue;
+      }
+      if (mode === 'all' && hasSubtitles && !needsTranslation && allSpeakableHaveAudio) {
         continue;
       }
 
       try {
-        // Step A: Whisper Speech-to-Text with auto Khmer translation (only if not yet transcribed)
-        if (!hasSubtitles) {
-          if (batchCancelRef.current) break;
-          setStatusMessage(`[Batch ${i + 1}/${itemsToProcess.length}] Transcribing ${vidName}...`);
-          setVideoQueue((prev) =>
-            prev.map((v) =>
-              v.id === currentItem.id ? { ...v, status: 'transcribing', progress: 30 } : v
-            )
-          );
+        if (mode === 'audio' && !hasSubtitles) {
+          throw new Error('No subtitles found. Please run Transcribe & Translate first.');
+        }
 
-          const videoTarget = currentItem.filePath || currentItem.serverFilename || currentItem.name;
-          const sttRes = await fetchWithTimeout('/api/transcribe', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              video_filename: videoTarget,
-              model_size: 'base',
-              language: null,
-              auto_translate_to_khmer: true
-            })
-          }, 120000); // 120s timeout for Whisper STT
+        // Step A: Whisper Speech-to-Text & Khmer Translation
+        if (runSubtitles) {
+          if (!hasSubtitles) {
+            if (batchCancelRef.current) break;
+            setStatusMessage(`[Batch ${i + 1}/${itemsToProcess.length}] Transcribing & Translating ${vidName}...`);
+            setVideoQueue((prev) =>
+              prev.map((v) =>
+                v.id === currentItem.id ? { ...v, status: 'transcribing', progress: 30 } : v
+              )
+            );
 
-          if (!sttRes.ok) {
-            throw new Error(`Whisper STT returned error ${sttRes.status}`);
+            const videoTarget = currentItem.filePath || currentItem.serverFilename || currentItem.name;
+            const sttRes = await fetchWithTimeout('/api/transcribe', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                video_filename: videoTarget,
+                model_size: 'base',
+                language: null,
+                auto_translate_to_khmer: true
+              })
+            }, 120000); // 120s timeout for Whisper STT
+
+            if (!sttRes.ok) {
+              const errData = await sttRes.json().catch(() => ({}));
+              throw new Error(extractErrorMessage(errData, `Whisper STT returned error ${sttRes.status}`));
+            }
+
+            const sttData = await sttRes.json();
+            items = (sttData.items || []).map((it) => ({
+              ...it,
+              gender: it.gender || 'Female',
+              audio_status: 'idle',
+              speed: 1.0,
+              translated_text: it.translated_text || null
+            }));
+          } else if (needsTranslation) {
+            if (batchCancelRef.current) break;
+            setStatusMessage(`[Batch ${i + 1}/${itemsToProcess.length}] Translating ${vidName} to Khmer...`);
+            setVideoQueue((prev) =>
+              prev.map((v) =>
+                v.id === currentItem.id ? { ...v, status: 'translating', progress: 50 } : v
+              )
+            );
+
+            const transRes = await fetchWithTimeout('/api/translate', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                items: sanitizeSubtitleItems(items),
+                provider: 'google_free',
+                source_lang: 'auto',
+                target_lang: 'km',
+                dub_fit: true
+              })
+            }, 90000);
+
+            if (!transRes.ok) {
+              const errData = await transRes.json().catch(() => ({}));
+              throw new Error(extractErrorMessage(errData, `Translation returned error ${transRes.status}`));
+            }
+
+            const transData = await transRes.json();
+            if (transData.items && transData.items.length > 0) {
+              const lookup = {};
+              transData.items.forEach((it) => {
+                lookup[it.id] = it.translated_text;
+              });
+              items = items.map((it) => (
+                lookup[it.id] !== undefined ? { ...it, translated_text: lookup[it.id] } : it
+              ));
+            }
           }
 
-          const sttData = await sttRes.json();
-          items = (sttData.items || []).map((it) => ({
-            ...it,
-            gender: it.gender || 'Female',
-            audio_status: 'idle',
-            speed: 1.0,
-            translated_text: it.translated_text || null
-          }));
+          syncActiveWorkspace(currentItem.id, items);
         }
 
         if (items.length === 0) {
@@ -1148,32 +1291,25 @@ export default function App() {
           continue;
         }
 
-        // Step B: Generate Edge-TTS Dubbing with pitch-matched voices & time-stretch
-        if (batchCancelRef.current) break;
-        setStatusMessage(`[Batch ${i + 1}/${itemsToProcess.length}] Generating Dubbed Audio for ${vidName}...`);
-        setVideoQueue((prev) =>
-          prev.map((v) =>
-            v.id === currentItem.id ? { ...v, status: 'dubbing', progress: 65, subtitles: items } : v
-          )
-        );
+        // Step B: Generate Edge-TTS / MMS Dubbing with pitch-matched voices & time-stretch
+        if (runAudio) {
+          if (batchCancelRef.current) break;
+          setStatusMessage(`[Batch ${i + 1}/${itemsToProcess.length}] Generating Dubbed Audio for ${vidName}...`);
+          setVideoQueue((prev) =>
+            prev.map((v) =>
+              v.id === currentItem.id ? { ...v, status: 'dubbing', progress: 65, subtitles: items } : v
+            )
+          );
 
-        const ttsRes = await fetchWithTimeout('/api/tts/generate-batch', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            items: items,
-            use_translation: true,
-            voice_male: 'km-KH-PisethNeural',
-            voice_female: 'km-KH-SreymomNeural',
-            auto_fit: true
-          })
-        }, 90000); // 90s timeout for TTS batch
-
-        if (ttsRes.ok) {
-          const ttsData = await ttsRes.json();
-          if (ttsData.items && ttsData.items.length > 0) {
-            // Strict Lip-Sync by default: keep audio aligned with character speaking timing
-            items = ttsData.items;
+          const ttsTimeoutMs = Math.max(300000, items.length * 10000);
+          const generatedItems = await requestTtsBatch(items, {
+            useTranslation: true,
+            engine: ttsEngine || 'edge-tts',
+            timeoutMs: ttsTimeoutMs,
+            throwOnAllFailed: true
+          });
+          if (generatedItems.length > 0) {
+            items = generatedItems;
           }
         }
 
@@ -1191,17 +1327,10 @@ export default function App() {
           )
         );
 
-        // If this item is currently active on the workspace, update active subtitles
-        setActiveVideoId((currActive) => {
-          if (currActive === currentItem.id) {
-            setSubtitles(items);
-            setSelectedIds(items.map((it) => it.id));
-          }
-          return currActive;
-        });
+        syncActiveWorkspace(currentItem.id, items);
 
-        // Step D: Intelligent cooldown pause (1.8s) between episodes to prevent Microsoft Edge-TTS rate limiting
-        if (i < itemsToProcess.length - 1 && !batchCancelRef.current) {
+        // Step D: Intelligent cooldown pause (1.8s) between episodes when running TTS to prevent rate limiting
+        if (runAudio && i < itemsToProcess.length - 1 && !batchCancelRef.current) {
           setStatusMessage(`[Batch ${i + 1}/${itemsToProcess.length}] Pausing (1.8s) to prevent API rate limiting...`);
           await new Promise((resolve) => setTimeout(resolve, 1800));
         }
@@ -1221,7 +1350,7 @@ export default function App() {
     }
 
     setIsBatchProcessing(false);
-    setStatusMessage(batchCancelRef.current ? 'Batch processing stopped.' : 'Batch Auto-Pilot completed!');
+    setStatusMessage(batchCancelRef.current ? 'Batch processing stopped.' : `${modeLabel} completed!`);
     setTimeout(() => setStatusMessage(''), 3500);
   };
 
@@ -1467,23 +1596,13 @@ export default function App() {
             )
           );
 
-          const ttsRes = await fetch('/api/tts/generate-batch', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              items: items,
-              use_translation: renderOpts.use_translation,
-              voice_male: 'km-KH-PisethNeural',
-              voice_female: 'km-KH-SreymomNeural',
-              auto_fit: true
-            })
+          const generatedItems = await requestTtsBatch(items, {
+            useTranslation: renderOpts.use_translation,
+            engine: ttsEngine || 'edge-tts',
+            throwOnAllFailed: false
           });
-
-          if (ttsRes.ok) {
-            const ttsData = await ttsRes.json();
-            if (ttsData.items && ttsData.items.length > 0) {
-              items = ttsData.items;
-            }
+          if (generatedItems.length > 0) {
+            items = generatedItems;
           }
         }
 
@@ -2246,42 +2365,14 @@ export default function App() {
     );
 
     try {
-      const sanitizedTargets = targets.map((item, idx) => ({
-        id: String(item.id || `sub_${idx + 1}`),
-        index: typeof item.index === 'number' ? item.index : idx + 1,
-        start_time: typeof item.start_time === 'number' ? item.start_time : parseFloat(item.start_time) || 0,
-        end_time: typeof item.end_time === 'number' ? item.end_time : parseFloat(item.end_time) || 0,
-        text: item.text !== undefined && item.text !== null ? String(item.text) : '',
-        translated_text: item.translated_text || null,
-        gender: item.gender || 'Female',
-        audio_status: item.audio_status || 'idle',
-        speed: typeof item.speed === 'number' ? item.speed : 1.0,
-        speaker: item.speaker || 'Narrator'
-      }));
-
-      const res = await fetch('/api/tts/generate-batch', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          items: sanitizedTargets,
-          use_translation: true,
-          voice_male: 'km-KH-PisethNeural',
-          voice_female: 'km-KH-SreymomNeural',
-          auto_fit: true,
-          engine: chosenEngine
-        })
+      const generatedItems = await requestTtsBatch(targets, {
+        useTranslation: true,
+        engine: chosenEngine,
+        throwOnAllFailed: true
       });
-
-      if (!res.ok) {
-        const errData = await res.json().catch(() => ({}));
-        const errMsg = extractErrorMessage(errData, `Server returned error ${res.status}`);
-        throw new Error(errMsg);
-      }
-
-      const data = await res.json();
-      if (data.items) {
+      if (generatedItems.length > 0) {
         const lookup = {};
-        data.items.forEach((it) => {
+        generatedItems.forEach((it) => {
           lookup[it.id] = it;
           if (audioSyncCache.current[it.id]) {
             try {
@@ -2651,24 +2742,11 @@ export default function App() {
     });
 
     try {
-      const sanitizedPayload = targetItems.map((item, idx) => ({
-        id: String(item.id || `sub_${idx + 1}`),
-        index: typeof item.index === 'number' ? item.index : idx + 1,
-        start_time: typeof item.start_time === 'number' ? item.start_time : parseFloat(item.start_time) || 0,
-        end_time: typeof item.end_time === 'number' ? item.end_time : parseFloat(item.end_time) || 0,
-        text: item.text !== undefined && item.text !== null ? String(item.text) : '',
-        translated_text: item.translated_text || null,
-        gender: item.gender || 'Female',
-        audio_status: item.audio_status || 'idle',
-        speed: typeof item.speed === 'number' ? item.speed : 1.0,
-        speaker: item.speaker || 'Narrator'
-      }));
-
       const res = await fetch('/api/translate', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          items: sanitizedPayload,
+          items: sanitizeSubtitleItems(targetItems),
           provider: provider,
           source_lang: sourceLang,
           target_lang: targetLang,
@@ -3177,24 +3255,15 @@ export default function App() {
         setStatusMessage('Generating Khmer neural voiceover for subtitles...');
         setRenderToast({ type: 'info', message: '🎙️ Generating Khmer voiceover...' });
         try {
-          const ttsRes = await fetch('/api/tts/generate-batch', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              items: renderItems,
-              use_translation: isCustomObject && customOptions.use_translation !== undefined ? customOptions.use_translation : true,
-              voice_male: 'km-KH-PisethNeural',
-              voice_female: 'km-KH-SreymomNeural',
-              auto_fit: true
-            })
+          const generatedItems = await requestTtsBatch(renderItems, {
+            useTranslation: isCustomObject && customOptions.use_translation !== undefined ? customOptions.use_translation : true,
+            engine: ttsEngine || 'edge-tts',
+            throwOnAllFailed: false
           });
-          if (ttsRes.ok) {
-            const ttsData = await ttsRes.json();
-            if (ttsData.items && ttsData.items.length > 0) {
-              renderItems = ttsData.items;
-              setSubtitles(renderItems);
-              hasKhmerVoice = renderItems.some((s) => s.audio_url || s.audio_status === 'ready');
-            }
+          if (generatedItems.length > 0) {
+            renderItems = generatedItems;
+            setSubtitles(renderItems);
+            hasKhmerVoice = renderItems.some((s) => s.audio_url || s.audio_status === 'ready');
           }
         } catch (ttsErr) {
           console.warn('Auto TTS generation error:', ttsErr);
