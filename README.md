@@ -5,6 +5,55 @@
 
 ---
 
+## 🇰🇭 សេចក្តីណែនាំជាភាសាខ្មែរ (Step-by-Step Guide សម្រាប់ដំឡើងលើ Device ថ្មី)
+
+> [!TIP]
+> **ងាយស្រួលបំផុត!** អ្នកមិនបាច់ស្វែងរក និង Install Python, Node.js ឬ FFmpeg ដោយដៃទេ។ គ្រាន់តែធ្វើតាមជំហានខាងក្រោម កម្មវិធីនឹងដំណើរការបាន 100% លើម៉ាស៊ីនថ្មី។
+
+### ✅ ជំហានត្រៀមមុនដំឡើង (ត្រូវការលើ PC ថ្មី)
+1. **ប្រព័ន្ធប្រតិបត្តិការ**: Windows 10 ឬ Windows 11 (64-bit) និងទំហំទំនេរ **5–10 GB**។
+2. **អ៊ីនធឺណិត (Internet)**: ត្រូវការអ៊ីនធឺណិតពេលដំឡើងដំបូង (ដើម្បីទាញយក Library, FFmpeg, Whisper) និងពេលប្រើ Edge-TTS / Google Translate / Gemini។
+3. **ដំឡើង Khmer Fonts (សំខាន់!)**: សូម Install ពុម្ពអក្សរខ្មែរលើ Windows ថ្មីជាមុន (ដូចជា `Kantumruy Pro`, `Khmer OS Siemreap`, `Khmer OS Battambang`, `Khmer OS Muol`) — *Right-click លើ file font > Install for all users* — ដើម្បីកុំអោយអក្សរខ្មែរចេញប្រអប់ `□□□` ពេល Burn Subtitle ចូលវីដេអូ។
+
+---
+
+### 🔹 វិធីទី ១៖ ដំឡើងពី GitHub / ZIP លើម៉ាស៊ីនថ្មី (ណែនាំសម្រាប់ប្រើទូទៅ)
+1. **ទាញយក Project**:
+   - បើប្រើ Git៖ បើក PowerShell រួចវាយ:
+     ```powershell
+     git clone https://github.com/Son-makara/mk_subtitle.git
+     cd mk_subtitle
+     ```
+   - ឬ Download ជា **ZIP** ពី GitHub រួច Right-click > **Extract All**។
+2. **ចុចបើក `setup.bat` (Double-click)**:
+   - ចាំអោយវាដំណើរការពីជំហាន `[1/8]` ដល់ `[8/8]` រហូតចេញពាក្យ **`SETUP COMPLETED!`**។
+   - `setup.bat` នឹងពិនិត្យ និង Install អោយស្វ័យប្រវត្តិទាំងអស់៖ Python 3.11, Node.js, FFmpeg (`tools\ffmpeg.exe`), WebView2, `venv`, PyTorch (មាន CUDA ស្វ័យប្រវត្តិបើម៉ាស៊ីនមាន NVIDIA GPU), `frontend/dist`, និង Whisper AI Model។
+   - *(ប្រសិនបើ Windows លោតផ្ទាំង "Windows protected your PC" សូមចុច **More info** > **Run anyway**)*។
+3. **ចុចបើក `run.bat` (Double-click)**:
+   - កម្មវិធី MK Subtitle Studio នឹងបើកឡើងភ្លាមៗ!
+4. **ភ្ជាប់ Gemini API Key (ស្រេចចិត្ត - មាន Google Translate ប្រើ Free ស្រាប់)**:
+   - ចុច **Settings (⚙️)** ខាងលើកម្មវិធី > បញ្ចូល **Gemini API Key** (យក Free ពី [aistudio.google.com](https://aistudio.google.com/app/apikey)) ឬ Copy file `storage\settings.json` ពីម៉ាស៊ីនចាស់មកដាក់។
+
+---
+
+### 🔹 វិធីទី ២៖ ប្រើ Folder ចល័ត Portable `.exe` (មិនបាច់ Install Python/Node.js លើ PC ថ្មី)
+1. នៅលើម៉ាស៊ីនដើមរបស់អ្នក បើក PowerShell ក្នុង folder project រួចវាយ៖
+   ```powershell
+   .\run.bat build
+   ```
+2. Copy folder **`dist\MK-Subtitle-Studio\`** ទាំងមូលដាក់ USB ឬផ្ញើទៅ PC ថ្មី។
+3. ពិនិត្យលើ PC ថ្មីអោយប្រាកដថា៖
+   - មាន folder `tools\ffmpeg.exe` និង `tools\ffprobe.exe` នៅខាងក្នុង `dist\MK-Subtitle-Studio\tools\`។
+   - PC ថ្មីមាន **Khmer Fonts** និង **Microsoft Edge WebView2** (Windows 11 មានស្រាប់; បើ Windows 10 ខ្វះ សូម Install ពី [Microsoft WebView2](https://developer.microsoft.com/en-us/microsoft-edge/webview2/))។
+4. Double-click លើ **`MK-Subtitle-Studio.exe`** ដើម្បីប្រើប្រាស់ភ្លាមៗ!
+
+> [!NOTE]
+> **បើបើកកម្មវិធីហើយគាំង ឬចេញអេក្រង់ស (Blank Screen)៖**  
+> 1. ពិនិត្យមើល file `storage\startup_error.log` (ឬ `dist\MK-Subtitle-Studio\storage\startup_error.log`) ដើម្បីដឹងមូលហេតុពិតប្រាកដ។  
+> 2. បើទើបកែ Code ថ្មីៗ ហើយបើក `run.bat` មិនដំណើរការ សូមរត់ `.\run.bat build` ម្តងទៀត ឬលុប folder `dist\` ចោលអោយវារត់តាម Python វិញ។
+
+---
+
 ## 💻 System Requirements (For Any Device)
 
 | Requirement | Recommended | Notes |
@@ -48,14 +97,10 @@
    - 🤖 **AI Models**: Verifies the bundled UVR vocal separation model (`models/UVR-MDX-NET-Voc_FT.fp16acc.tflite`) and pre-caches the `faster-whisper` `base` speech model.
    - 🚀 **1-Click Launch**: Runs a backend import diagnostic and offers to launch the studio immediately!
 
-4. **Optional Extra Packages (If Needed on the New Device)**:
-   Activate `venv` and install these optional libraries for extra capabilities:
+4. **Optional Extra Packages (Only If Needed)**:
+   `setup.bat` already installs all core studio dependencies from [`requirements.txt`](requirements.txt) (including `faster-whisper`, `rapidocr-onnxruntime`, `opencv-python`, `edge-tts`, `ai-edge-litert`, and `librosa` for UVR AI vocal separation). You only need these optional extras if you use offline HuggingFace models or build `.exe` packages:
    ```powershell
    .\venv\Scripts\Activate.ps1
-
-   # Recommended for full AI UVR-MDX-NET vocal/BGM separation
-   # (Without librosa, UVR automatically falls back to FFmpeg phase isolation)
-   pip install librosa
 
    # Optional: 100% offline Meta NLLB-200 translation & Meta MMS-TTS Khmer voice
    pip install transformers
@@ -63,6 +108,38 @@
    # Optional: Only if you want to compile a standalone Windows .exe
    pip install pyinstaller
    ```
+
+---
+
+## 🏆 Recommended: Best Ways to Use on Another Device (Zero Errors)
+
+Choose the option that fits the target computer:
+
+### Option A — Portable Folder (Fastest, No Python/Node Needed on Target PC)
+Best if you want to move the app to another **Windows 10/11** PC quickly without installing Python, Node.js, or downloading packages again:
+1. On your main PC, run:
+   ```powershell
+   .\run.bat build
+   ```
+2. Copy the entire **`dist\MK-Subtitle-Studio\`** folder to the new PC (USB drive / cloud / network).
+3. On the new PC, verify:
+   - `dist\MK-Subtitle-Studio\tools\ffmpeg.exe` and `ffprobe.exe` are inside the `tools\` subfolder.
+   - **Khmer fonts** (e.g. `Kantumruy Pro`, `Khmer OS Siemreap`) are installed on Windows.
+   - **Microsoft Edge WebView2 Runtime** is installed (built into Windows 11; if missing on Windows 10, install from [Microsoft WebView2](https://developer.microsoft.com/en-us/microsoft-edge/webview2/)).
+4. Double-click **`MK-Subtitle-Studio.exe`** inside that folder.
+
+### Option B — Full GitHub Setup on a New PC (Recommended for Updates & GPU Tuning)
+Best if the new PC has its own NVIDIA/AMD GPU or you want `git pull` updates:
+1. Install **Khmer Fonts** on the new PC (`Kantumruy Pro`, `Khmer OS Siemreap`, `Khmer OS Battambang`).
+2. Clone or extract the repo:
+   ```powershell
+   git clone https://github.com/Son-makara/mk_subtitle.git
+   cd mk_subtitle
+   ```
+3. Double-click **`setup.bat`** (wait for steps `1/8` through `8/8` to print `SETUP COMPLETED!`).
+   - *Tip:* If Python is not installed yet, `setup.bat` ignores the Windows Store `WindowsApps` stub and installs real Python 3.11 + `venv` + FFmpeg + CUDA PyTorch (if NVIDIA GPU is detected) + `frontend/dist` automatically.
+4. Double-click **`run.bat`** to launch.
+5. Open **Settings (⚙️)** and enter your Gemini API key (or copy `storage/settings.json` from your old PC).
 
 ---
 
@@ -333,10 +410,9 @@ python -m venv venv
 Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass
 .\venv\Scripts\Activate.ps1
 
-# 2. Install backend dependencies (+ librosa for UVR AI vocal removal)
+# 2. Install backend dependencies (includes librosa for UVR AI vocal removal)
 python -m pip install --upgrade pip
 pip install -r requirements.txt
-pip install librosa
 
 # (Optional: If NVIDIA GPU, install CUDA 12.4 PyTorch):
 # pip install torch torchvision torchaudio --index-url https://download.pytorch.org/whl/cu124
@@ -357,10 +433,9 @@ cd ..
 python3 -m venv venv
 source venv/bin/activate
 
-# 2. Install backend dependencies (+ librosa for UVR AI vocal removal)
+# 2. Install backend dependencies (includes librosa for UVR AI vocal removal)
 python -m pip install --upgrade pip
 pip install -r requirements.txt
-pip install librosa
 
 # 3. Build frontend bundle
 cd frontend
@@ -421,21 +496,26 @@ python test_suite.py
 ---
 
 ### 5. UVR Vocal Separation Uses FFmpeg Fallback Instead of AI Model
-- **Cause**: `librosa` is not installed in `venv`, or `models/UVR-MDX-NET-Voc_FT.fp16acc.tflite` is missing.
-- **Solution**: Activate `venv` and run:
-  ```powershell
-  pip install librosa
-  ```
+- **Cause**: `librosa` is missing from `venv`, or `models/UVR-MDX-NET-Voc_FT.fp16acc.tflite` is missing.
+- **Solution**: Re-run `setup.bat` (or activate `venv` and run `pip install -r requirements.txt`).
 
 ---
 
-### 6. FFmpeg Not Found When Running on Another Device
+### 6. App Window Opens Blank / Stuck on "Starting studio engine..."
+- **Solution**:
+  1. Check `storage/startup_error.log` (or `dist\MK-Subtitle-Studio\storage\startup_error.log` in portable mode) for any exact Python error.
+  2. If using `run.bat` after editing code, delete outdated `dist\` or run `.\run.bat build` to refresh the compiled `.exe`.
+  3. Re-run `setup.bat` to verify all dependencies and `frontend/dist` built cleanly.
+
+---
+
+### 7. FFmpeg Not Found When Running on Another Device
 - **Cause**: `tools/ffmpeg.exe` and `tools/ffprobe.exe` are not tracked in Git.
 - **Solution**: Run `setup.bat` (which downloads them automatically into `tools/`), or install FFmpeg on your system PATH (`winget install Gyan.FFmpeg` / `brew install ffmpeg` / `apt install ffmpeg`).
 
 ---
 
-### 7. GPU Acceleration (CUDA) Check
+### 8. GPU Acceleration (CUDA) Check
 - Check whether PyTorch recognizes your NVIDIA GPU:
   ```powershell
   .\venv\Scripts\python.exe -c "import torch; print('CUDA available:', torch.cuda.is_available(), 'Device:', torch.cuda.get_device_name(0) if torch.cuda.is_available() else 'CPU')"
@@ -447,7 +527,7 @@ python test_suite.py
 
 ---
 
-### 8. Port Conflict (Port 8800 Already in Use)
+### 9. Port Conflict (Port 8800 Already in Use)
 - `desktop_app.py` automatically detects in-use ports and binds to the next available free port (`8801`, `8802`, etc.).
 - When running `uvicorn` manually, pass a different port (e.g., `--port 8890`) or set `$env:MK_PORT=8890`.
 

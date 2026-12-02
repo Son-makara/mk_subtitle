@@ -1,9 +1,12 @@
 import os
 import re
 import asyncio
+import inspect
+import random
 import unicodedata
 import uuid
 import subprocess
+import aiohttp
 import edge_tts
 from pathlib import Path
 from typing import List, Dict, Any, Optional
@@ -19,13 +22,45 @@ def _has_speakable_text(text: str) -> bool:
     return any(unicodedata.category(ch)[0] in ("L", "N") for ch in (text or ""))
 
 
-def _cleanup_empty_file(path: Path) -> None:
-    """Removes zero-byte partial files left behind after failed TTS writes."""
+def _cleanup_file(path: Path) -> None:
+    """Removes empty or partial files left behind after failed TTS writes."""
     try:
-        if path.exists() and path.stat().st_size == 0:
+        if path.exists():
             path.unlink()
     except Exception:
         pass
+
+
+_COMMUNICATE_PARAMS = set(inspect.signature(edge_tts.Communicate.__init__).parameters)
+
+
+def _build_communicate(
+    text: str,
+    voice: str,
+    rate: str,
+    pitch: str,
+    volume: str,
+    connector: Optional[Any] = None
+) -> edge_tts.Communicate:
+    """Creates an edge_tts.Communicate instance using 7.4.2+ resilience options when available."""
+    kwargs: Dict[str, Any] = {
+        "text": text,
+        "voice": voice,
+        "rate": rate,
+        "pitch": pitch,
+        "volume": volume,
+    }
+    if connector is not None and "connector" in _COMMUNICATE_PARAMS:
+        kwargs["connector"] = connector
+    if "connect_timeout" in _COMMUNICATE_PARAMS:
+        kwargs["connect_timeout"] = 8
+    if "receive_timeout" in _COMMUNICATE_PARAMS:
+        kwargs["receive_timeout"] = 20
+    if "max_retries" in _COMMUNICATE_PARAMS:
+        kwargs["max_retries"] = 1
+    if "retry_delay" in _COMMUNICATE_PARAMS:
+        kwargs["retry_delay"] = 0.6
+    return edge_tts.Communicate(**kwargs)
 
 # Curated popular voices with readable labels
 CURATED_VOICES = [
@@ -266,7 +301,8 @@ async def generate_speech_for_text(
     auto_fit: bool = True,
     custom_speed: Optional[float] = None,
     engine: str = "edge-tts",
-    gender: str = "Female"
+    gender: str = "Female",
+    connector: Optional[Any] = None
 ) -> Dict[str, Any]:
     """Generates audio via Edge-TTS or Meta MMS-TTS Khmer (offline) with auto fallback"""
     unique_id = str(uuid.uuid4())[:10]
@@ -303,34 +339,39 @@ async def generate_speech_for_text(
         # 2. Online Edge-TTS with Auto-Retry & Resilient Connection Handling
         edge_ok = False
         last_error = None
+        max_attempts = 5
 
-        for attempt in range(3):
+        for attempt in range(max_attempts):
             # Fall back to neutral rate/pitch on retries in case modulation triggers handshake drops
             cur_rate = rate if attempt == 0 else "+0%"
             cur_pitch = pitch if attempt == 0 else "+0Hz"
             try:
-                communicate = edge_tts.Communicate(
+                communicate = _build_communicate(
                     text=clean_text,
                     voice=voice,
                     rate=cur_rate,
                     pitch=cur_pitch,
-                    volume=volume
+                    volume=volume,
+                    connector=connector
                 )
-                # Strict 12.0s timeout per line to prevent infinite hang on throttled/stalled Microsoft WebSockets
-                await asyncio.wait_for(communicate.save(str(raw_path)), timeout=12.0)
+                # Allow enough window for edge-tts internal retry while still preventing stalled sockets
+                await asyncio.wait_for(communicate.save(str(raw_path)), timeout=22.0)
                 if not raw_path.exists() or raw_path.stat().st_size == 0:
                     raise RuntimeError("Edge-TTS produced an empty audio file")
                 edge_ok = True
                 break
             except (asyncio.TimeoutError, TimeoutError) as te:
                 last_error = te
-                _cleanup_empty_file(raw_path)
-                print(f"Notice: Edge-TTS line timeout (attempt {attempt + 1}/3) for '{clean_text[:20]}...', retrying...")
-                await asyncio.sleep(0.8 * (attempt + 1))
+                _cleanup_file(raw_path)
+                print(f"Notice: Edge-TTS line timeout (attempt {attempt + 1}/{max_attempts}) for '{clean_text[:20]}...', retrying...")
             except Exception as e:
                 last_error = e
-                _cleanup_empty_file(raw_path)
-                await asyncio.sleep(0.5 * (attempt + 1))
+                _cleanup_file(raw_path)
+                print(f"Notice: Edge-TTS attempt {attempt + 1}/{max_attempts} failed ({type(e).__name__}: {e}), retrying...")
+
+            if attempt < max_attempts - 1:
+                delay = min(0.6 * (1.5 ** attempt) + random.uniform(0.1, 0.4), 4.0)
+                await asyncio.sleep(delay)
 
         # 3. If Edge-TTS was forcibly disconnected (WinError 10054 / network drop) and Khmer offline model is available, fallback gracefully
         if not edge_ok:
@@ -342,11 +383,11 @@ async def generate_speech_for_text(
                     generated_offline = True
                     edge_ok = True
                 except Exception as mms_err:
-                    _cleanup_empty_file(raw_path)
+                    _cleanup_file(raw_path)
                     print(f"Offline MMS fallback error: {mms_err}")
 
         if not edge_ok:
-            _cleanup_empty_file(raw_path)
+            _cleanup_file(raw_path)
             raise RuntimeError(f"Edge-TTS Online voice failed ({last_error}). Please check your internet connection.")
 
     duration = get_audio_duration(str(raw_path))
@@ -446,74 +487,82 @@ async def generate_batch_tts(
 
     sem = asyncio.Semaphore(2)
 
-    async def process_item(item: SubtitleItem):
-        async with sem:
-            # Pacing between lines to prevent Microsoft WebSocket rate-limiting and WinError 10054
-            await asyncio.sleep(0.16)
+    async def run_batch_with_connector(shared_connector: Optional[Any]):
+        async def process_item(item: SubtitleItem):
+            async with sem:
+                # Pacing between lines to prevent Microsoft WebSocket rate-limiting and WinError 10054
+                await asyncio.sleep(0.28)
 
-            # Pick voice based on item character profile
-            item_gender = getattr(item, "gender", None) or "Female"
-            prof = VOICE_PROFILES.get(item_gender, VOICE_PROFILES.get("Female"))
+                # Pick voice based on item character profile
+                item_gender = getattr(item, "gender", None) or "Female"
+                prof = VOICE_PROFILES.get(item_gender, VOICE_PROFILES.get("Female"))
 
-            selected_voice = voice
-            if not selected_voice:
-                if item_gender in VOICE_PROFILES:
-                    selected_voice = prof["voice"]
-                else:
-                    selected_voice = voice_male if item_gender == "Male" else voice_female
+                selected_voice = voice
+                if not selected_voice:
+                    if item_gender in VOICE_PROFILES:
+                        selected_voice = prof["voice"]
+                    else:
+                        selected_voice = voice_male if item_gender == "Male" else voice_female
 
-            # Modulate pitch and rate for character profile
-            item_pitch = pitch if pitch not in ["+0Hz", "0Hz", ""] else (prof["pitch"] if prof else "+0Hz")
-            item_rate = rate if rate not in ["+0%", "0%", ""] else (prof["rate"] if prof else "+0%")
+                # Modulate pitch and rate for character profile
+                item_pitch = pitch if pitch not in ["+0Hz", "0Hz", ""] else (prof["pitch"] if prof else "+0Hz")
+                item_rate = rate if rate not in ["+0%", "0%", ""] else (prof["rate"] if prof else "+0%")
 
-            speech_text = (item.translated_text if (use_translation and item.translated_text) else item.text) or ""
+                speech_text = (item.translated_text if (use_translation and item.translated_text) else item.text) or ""
 
-            # Safety fallback: If target voice is Khmer (km-KH) but text has Chinese characters that cause Edge-TTS to abort
-            if "km-KH" in (selected_voice or "") and CHINESE_CHAR_REGEX.search(speech_text):
+                # Safety fallback: If target voice is Khmer (km-KH) but text has Chinese characters that cause Edge-TTS to abort
+                if "km-KH" in (selected_voice or "") and CHINESE_CHAR_REGEX.search(speech_text):
+                    try:
+                        from .translator import translate_text_google_free
+                        translated_kh = await translate_text_google_free(speech_text, source_lang="auto", target_lang="km")
+                        if translated_kh and translated_kh.strip():
+                            speech_text = translated_kh
+                            item.translated_text = translated_kh
+                    except Exception as t_err:
+                        print(f"Notice: single fallback translation error: {t_err}")
+
+                if not _has_speakable_text(speech_text):
+                    item.audio_status = "idle"
+                    return item
+
+                sub_duration = max(item.end_time - item.start_time, 0.5)
+                custom_spd = item.speed if (item.speed and abs(item.speed - 1.0) > 0.05) else None
                 try:
-                    from .translator import translate_text_google_free
-                    translated_kh = await translate_text_google_free(speech_text, source_lang="auto", target_lang="km")
-                    if translated_kh and translated_kh.strip():
-                        speech_text = translated_kh
-                        item.translated_text = translated_kh
-                except Exception as t_err:
-                    print(f"Notice: single fallback translation error: {t_err}")
-
-            if not _has_speakable_text(speech_text):
-                item.audio_status = "idle"
+                    res = await generate_speech_for_text(
+                        text=speech_text,
+                        voice=selected_voice,
+                        rate=item_rate,
+                        pitch=item_pitch,
+                        volume=volume,
+                        target_duration=sub_duration,
+                        auto_fit=auto_fit,
+                        custom_speed=custom_spd,
+                        engine=engine,
+                        gender=item_gender,
+                        connector=shared_connector
+                    )
+                    item.audio_url = res["audio_url"]
+                    item.audio_duration = res["duration"]
+                    item.base_audio_duration = res["duration"]
+                    item.audio_start = item.start_time
+                    item.audio_end = round(item.start_time + res["duration"], 2)
+                    item.is_duration_exceeded = res["is_duration_exceeded"]
+                    item.speed = res.get("speed", 1.0)
+                    item.audio_status = "ready"
+                    item.audio_engine = "mms-offline" if engine in ["mms-offline", "offline", "mms"] else "edge-tts"
+                except Exception as e:
+                    print(f"Error generating TTS for item #{item.index}: {e}")
+                    item.audio_status = "error"
                 return item
 
-            sub_duration = max(item.end_time - item.start_time, 0.5)
-            custom_spd = item.speed if (item.speed and abs(item.speed - 1.0) > 0.05) else None
-            try:
-                res = await generate_speech_for_text(
-                    text=speech_text,
-                    voice=selected_voice,
-                    rate=item_rate,
-                    pitch=item_pitch,
-                    volume=volume,
-                    target_duration=sub_duration,
-                    auto_fit=auto_fit,
-                    custom_speed=custom_spd,
-                    engine=engine,
-                    gender=item_gender
-                )
-                item.audio_url = res["audio_url"]
-                item.audio_duration = res["duration"]
-                item.base_audio_duration = res["duration"]
-                item.audio_start = item.start_time
-                item.audio_end = round(item.start_time + res["duration"], 2)
-                item.is_duration_exceeded = res["is_duration_exceeded"]
-                item.speed = res.get("speed", 1.0)
-                item.audio_status = "ready"
-                item.audio_engine = "mms-offline" if engine in ["mms-offline", "offline", "mms"] else "edge-tts"
-            except Exception as e:
-                print(f"Error generating TTS for item #{item.index}: {e}")
-                item.audio_status = "error"
-            return item
+        tasks = [process_item(it.model_copy()) for it in items]
+        return await asyncio.gather(*tasks)
 
-    tasks = [process_item(it.model_copy()) for it in items]
-    results = await asyncio.gather(*tasks)
+    if engine in ["mms-offline", "offline", "mms"]:
+        results = await run_batch_with_connector(None)
+    else:
+        async with aiohttp.TCPConnector(limit=4, ttl_dns_cache=300) as batch_connector:
+            results = await run_batch_with_connector(batch_connector)
 
     # Strict Lip-Sync: Ensure each voice starts on time with the character on screen
     for it in results:

@@ -1,5 +1,5 @@
 @echo off
-title MK Subtitle & Dubbing Studio
+title MK Subtitle ^& Dubbing Studio
 cd /d "%~dp0"
 
 :: 1. If user passed 'build' argument (or -b), compile standalone .exe

@@ -36,17 +36,27 @@ def find_available_port(start_port: int = 8800) -> int:
 
 def run_uvicorn_server(host: str, port: int):
     """Runs FastAPI in background daemon thread"""
-    from backend.app.main import app
+    try:
+        from backend.app.main import app
 
-    config = uvicorn.Config(
-        app=app,
-        host=host,
-        port=port,
-        log_level="warning",
-        access_log=False
-    )
-    server = uvicorn.Server(config)
-    server.run()
+        config = uvicorn.Config(
+            app=app,
+            host=host,
+            port=port,
+            log_level="warning",
+            access_log=False
+        )
+        server = uvicorn.Server(config)
+        server.run()
+    except Exception:
+        import traceback
+        err_dir = os.path.dirname(sys.executable) if getattr(sys, "frozen", False) else BASE_PATH
+        log_dir = os.path.join(err_dir, "storage")
+        os.makedirs(log_dir, exist_ok=True)
+        log_path = os.path.join(log_dir, "startup_error.log")
+        with open(log_path, "w", encoding="utf-8") as f:
+            traceback.print_exc(file=f)
+        traceback.print_exc()
 
 def build_standalone_exe():
     """Builds frontend and compiles standalone Windows executable using PyInstaller"""
@@ -91,58 +101,56 @@ def build_standalone_exe():
 
     # Ensure build directories exist to avoid Windows PyInstaller race conditions
     os.makedirs(os.path.join(root_dir, "build", "MK-Subtitle-Studio"), exist_ok=True)
-    spec_path = os.path.join(root_dir, "MK-Subtitle-Studio.spec")
 
-    if os.path.exists(spec_path):
-        pyinstaller_cmd = [
-            sys.executable, "-m", "PyInstaller",
-            "--noconfirm",
-            spec_path
-        ]
-    else:
-        pyinstaller_cmd = [
-            sys.executable, "-m", "PyInstaller",
-            "--noconfirm",
-            "--onedir",
-            "--windowed",
-            "--name", "MK-Subtitle-Studio",
-            "--icon", os.path.join("assets", "logo.ico"),
-            "--add-data", f"frontend/dist{os.pathsep}frontend/dist",
-            "--add-data", f"assets{os.pathsep}assets",
-            "--add-data", f"models{os.pathsep}models",
-            "--collect-all", "ai_edge_litert",
-            "--copy-metadata", "ai-edge-litert",
-            "--collect-all", "faster_whisper",
-            "--collect-all", "ctranslate2",
-            "--collect-data", "whisper",
-            "--copy-metadata", "openai-whisper",
-            "--copy-metadata", "tqdm",
-            "--copy-metadata", "regex",
-            "--copy-metadata", "requests",
-            "--copy-metadata", "packaging",
-            "--copy-metadata", "filelock",
-            "--copy-metadata", "numpy",
-            "--copy-metadata", "torch",
-            "--exclude-module", "cv2",
-            "--exclude-module", "imageio",
-            "--exclude-module", "imageio_ffmpeg",
-            "--exclude-module", "sklearn",
-            "--exclude-module", "transformers",
-        ]
+    pyinstaller_cmd = [
+        sys.executable, "-m", "PyInstaller",
+        "--noconfirm",
+        "--clean",
+        "--onedir",
+        "--noupx",
+        "--windowed",
+        "--name", "MK-Subtitle-Studio",
+        "--icon", os.path.join("assets", "logo.ico"),
+        "--add-data", f"frontend/dist{os.pathsep}frontend/dist",
+        "--add-data", f"assets{os.pathsep}assets",
+        "--add-data", f"models{os.pathsep}models",
+        "--collect-all", "ai_edge_litert",
+        "--copy-metadata", "ai-edge-litert",
+        "--collect-all", "faster_whisper",
+        "--collect-all", "ctranslate2",
+        "--collect-all", "rapidocr_onnxruntime",
+        "--collect-all", "cv2",
+        "--collect-all", "tiktoken_ext",
+        "--hidden-import", "cv2",
+        "--hidden-import", "tiktoken_ext.openai_public",
+        "--collect-data", "whisper",
+        "--copy-metadata", "openai-whisper",
+        "--copy-metadata", "tqdm",
+        "--copy-metadata", "regex",
+        "--copy-metadata", "requests",
+        "--copy-metadata", "packaging",
+        "--copy-metadata", "filelock",
+        "--copy-metadata", "numpy",
+        "--copy-metadata", "torch",
+        "--exclude-module", "imageio",
+        "--exclude-module", "imageio_ffmpeg",
+        "--exclude-module", "sklearn",
+        "--exclude-module", "transformers",
+    ]
 
-        try:
-            import whisper
-            whisper_src = os.path.dirname(whisper.__file__)
-            whisper_assets = os.path.join(whisper_src, "assets")
-            whisper_normalizers = os.path.join(whisper_src, "normalizers")
-            if os.path.exists(whisper_assets):
-                pyinstaller_cmd.extend(["--add-data", f"{whisper_assets}{os.pathsep}whisper/assets"])
-            if os.path.exists(whisper_normalizers):
-                pyinstaller_cmd.extend(["--add-data", f"{whisper_normalizers}{os.pathsep}whisper/normalizers"])
-        except Exception:
-            pass
+    try:
+        import whisper
+        whisper_src = os.path.dirname(whisper.__file__)
+        whisper_assets = os.path.join(whisper_src, "assets")
+        whisper_normalizers = os.path.join(whisper_src, "normalizers")
+        if os.path.exists(whisper_assets):
+            pyinstaller_cmd.extend(["--add-data", f"{whisper_assets}{os.pathsep}whisper/assets"])
+        if os.path.exists(whisper_normalizers):
+            pyinstaller_cmd.extend(["--add-data", f"{whisper_normalizers}{os.pathsep}whisper/normalizers"])
+    except Exception:
+        pass
 
-        pyinstaller_cmd.append("desktop_app.py")
+    pyinstaller_cmd.append("desktop_app.py")
 
     res = subprocess.run(pyinstaller_cmd, cwd=root_dir)
 
@@ -178,12 +186,14 @@ def build_standalone_exe():
     except Exception as e:
         print(f"Notice: could not copy whisper assets: {e}")
 
-    # Copy FFmpeg and FFprobe binaries
+    # Copy FFmpeg and FFprobe binaries (check local tools/ first, then PATH)
     dest_tools = os.path.join(root_dir, "dist", "MK-Subtitle-Studio", "tools")
     os.makedirs(dest_tools, exist_ok=True)
-    
-    ffmpeg_found = shutil.which("ffmpeg")
-    ffprobe_found = shutil.which("ffprobe")
+
+    local_ffmpeg = os.path.join(root_dir, "tools", "ffmpeg.exe")
+    local_ffprobe = os.path.join(root_dir, "tools", "ffprobe.exe")
+    ffmpeg_found = local_ffmpeg if os.path.exists(local_ffmpeg) else shutil.which("ffmpeg")
+    ffprobe_found = local_ffprobe if os.path.exists(local_ffprobe) else shutil.which("ffprobe")
     fallback_tools = r"D:\Coding\DAI-Dubber FREE_FULL_Windows_v3\release\tools"
 
     if ffmpeg_found and os.path.exists(ffmpeg_found):
@@ -199,14 +209,19 @@ def build_standalone_exe():
     if os.path.exists(os.path.join(dest_tools, "ffmpeg.exe")):
         print("Runtime FFmpeg tools bundled successfully.")
 
-    # Copy UVR AI Models
+    # Copy UVR & Whisper AI Models
     dest_models = os.path.join(root_dir, "dist", "MK-Subtitle-Studio", "models")
     os.makedirs(dest_models, exist_ok=True)
     src_models = os.path.join(root_dir, "models")
     if os.path.exists(src_models):
         for f in os.listdir(src_models):
-            shutil.copy2(os.path.join(src_models, f), os.path.join(dest_models, f))
-        print("UVR vocal separation models bundled successfully.")
+            src_item = os.path.join(src_models, f)
+            dst_item = os.path.join(dest_models, f)
+            if os.path.isdir(src_item):
+                shutil.copytree(src_item, dst_item, dirs_exist_ok=True)
+            else:
+                shutil.copy2(src_item, dst_item)
+        print("AI models bundled successfully.")
 
     # Sync single root launcher executable
     built_exe = os.path.join(root_dir, "dist", "MK-Subtitle-Studio", "MK-Subtitle-Studio.exe")
@@ -355,7 +370,8 @@ def main():
         win.load_url(target_url)
 
     # 3. Persistent user profile directory to preserve tools config, localStorage and browser cache
-    webview_data_dir = os.path.join(BASE_PATH, "storage", "webview_profile")
+    app_data_root = os.path.dirname(sys.executable) if getattr(sys, "frozen", False) else BASE_PATH
+    webview_data_dir = os.path.join(app_data_root, "storage", "webview_profile")
     os.makedirs(webview_data_dir, exist_ok=True)
 
     # Start GUI event loop with private_mode=False and persistent storage

@@ -1,6 +1,6 @@
 @echo off
 setlocal
-title MK Subtitle & Dubbing Studio - Automated Setup
+title MK Subtitle ^& Dubbing Studio - Automated Setup
 cd /d "%~dp0"
 
 echo ============================================================

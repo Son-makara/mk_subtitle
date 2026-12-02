@@ -18,7 +18,7 @@
 [CmdletBinding()]
 param()
 
-$ErrorActionPreference = "Stop"
+$ErrorActionPreference = "Continue"
 $ScriptDir = Split-Path -Parent $MyInvocation.MyCommand.Definition
 Set-Location $ScriptDir
 
@@ -63,32 +63,44 @@ Write-Host "------------------------------------------------------------"
 # -------------------------------------------------------------------------
 Write-Step "1/8" "Checking Python Installation..."
 
-$pythonCmd = $null
-if (Get-Command python -ErrorAction SilentlyContinue) {
-    $pythonCmd = "python"
-} elseif (Get-Command py -ErrorAction SilentlyContinue) {
-    $pythonCmd = "py"
-}
-
-# Check common Windows Python install locations if not in PATH
-if (-not $pythonCmd) {
-    $knownPythonPaths = @(
+function Resolve-RealPython {
+    $candidates = @()
+    $cmdPy = Get-Command python -ErrorAction SilentlyContinue
+    if ($cmdPy -and ($cmdPy.Source -notmatch "WindowsApps")) {
+        $candidates += $cmdPy.Source
+    }
+    $cmdPyLauncher = Get-Command py -ErrorAction SilentlyContinue
+    if ($cmdPyLauncher -and ($cmdPyLauncher.Source -notmatch "WindowsApps")) {
+        $candidates += $cmdPyLauncher.Source
+    }
+    $candidates += @(
         "$env:LOCALAPPDATA\Programs\Python\Python311\python.exe",
         "$env:LOCALAPPDATA\Programs\Python\Python312\python.exe",
+        "$env:LOCALAPPDATA\Programs\Python\Python313\python.exe",
         "$env:LOCALAPPDATA\Programs\Python\Python310\python.exe",
         "C:\Program Files\Python311\python.exe",
         "C:\Program Files\Python312\python.exe",
+        "C:\Program Files\Python313\python.exe",
         "C:\Program Files\Python310\python.exe"
     )
-    foreach ($p in $knownPythonPaths) {
-        if (Test-Path $p) {
-            $pythonCmd = $p
-            $pythonDir = Split-Path -Parent $p
-            $env:PATH = "$pythonDir;$pythonDir\Scripts;$env:PATH"
-            break
+    foreach ($c in $candidates) {
+        if ($c -and (Test-Path $c)) {
+            try {
+                $verOut = & $c -c "import sys; print(f'{sys.version_info.major}.{sys.version_info.minor}')" 2>$null
+                if ($LASTEXITCODE -eq 0 -and $verOut -match "^3\.(1[0-9]|[1-9][0-9])") {
+                    $pyDir = Split-Path -Parent $c
+                    if ($env:PATH -notlike "*$pyDir*") {
+                        $env:PATH = "$pyDir;$pyDir\Scripts;$env:PATH"
+                    }
+                    return $c
+                }
+            } catch {}
         }
     }
+    return $null
 }
+
+$pythonCmd = Resolve-RealPython
 
 if (-not $pythonCmd) {
     Write-Warn "Python was not detected. Attempting automatic installation via winget..."
@@ -96,7 +108,7 @@ if (-not $pythonCmd) {
         try {
             & winget install -e --id Python.Python.3.11 --override "/passive InstallAllUsers=1 PrependPath=1" --accept-package-agreements --accept-source-agreements
             Update-EnvPath
-            if (Get-Command python -ErrorAction SilentlyContinue) { $pythonCmd = "python" }
+            $pythonCmd = Resolve-RealPython
         } catch {}
     }
     
@@ -109,15 +121,16 @@ if (-not $pythonCmd) {
             Start-Process -FilePath $pyInstaller -ArgumentList "/passive InstallAllUsers=0 PrependPath=1" -Wait
             Update-EnvPath
             Remove-Item -Force $pyInstaller -ErrorAction SilentlyContinue
+            $pythonCmd = Resolve-RealPython
         }
     }
 }
 
 # Validate Python
-try {
-    $pyVer = & python -c "import sys; print(f'{sys.version_info.major}.{sys.version_info.minor}.{sys.version_info.micro}')"
-    Write-Success "Python $pyVer detected."
-} catch {
+if ($pythonCmd) {
+    $pyVer = & $pythonCmd -c "import sys; print(f'{sys.version_info.major}.{sys.version_info.minor}.{sys.version_info.micro}')" 2>$null
+    Write-Success "Python $pyVer detected ($pythonCmd)."
+} else {
     Write-Failure "Python installation could not be completed automatically."
     Write-Host "  Please download and install Python 3.10-3.12 from https://www.python.org/downloads/" -ForegroundColor Yellow
     Write-Host "  IMPORTANT: Check '[X] Add python.exe to PATH' during installation!" -ForegroundColor Red
@@ -283,7 +296,7 @@ $venvPip = Join-Path $ScriptDir "venv\Scripts\pip.exe"
 
 if (-not (Test-Path $venvPython)) {
     Write-Host "  Creating virtual environment in .\venv..." -ForegroundColor Yellow
-    & python -m venv venv
+    & $pythonCmd -m venv venv
 }
 
 if (-not (Test-Path $venvPython)) {
@@ -331,9 +344,18 @@ if (-not $hasNvidia) {
 }
 
 if ($hasNvidia) {
-    Write-Host "  Auto-installing PyTorch with CUDA 12.4 acceleration for NVIDIA..." -ForegroundColor Cyan
-    & $venvPip install torch torchvision torchaudio --index-url https://download.pytorch.org/whl/cu124 --quiet
-    Write-Success "CUDA-accelerated PyTorch configured! Whisper STT & UVR will run at maximum GPU speed."
+    $cudaReady = & $venvPython -c "import torch; print('1' if torch.cuda.is_available() else '0')" 2>$null
+    if ($cudaReady -eq "1") {
+        Write-Success "CUDA-accelerated PyTorch is already configured."
+    } else {
+        Write-Host "  Auto-installing PyTorch with CUDA 12.4 acceleration for NVIDIA..." -ForegroundColor Cyan
+        & $venvPip install --upgrade --force-reinstall torch torchvision torchaudio --index-url https://download.pytorch.org/whl/cu124
+        if ($LASTEXITCODE -eq 0) {
+            Write-Success "CUDA-accelerated PyTorch configured! Whisper STT & UVR will run at maximum GPU speed."
+        } else {
+            Write-Warn "CUDA PyTorch installation had an issue; falling back to standard CPU PyTorch."
+        }
+    }
 } else {
     Write-Success "Standard PyTorch configured. CPU and AMD AMF video hardware encoders are fully enabled."
 }
@@ -350,12 +372,20 @@ if (Get-Command npm -ErrorAction SilentlyContinue) {
     Write-Host "  Running npm install in frontend..." -ForegroundColor Yellow
     Push-Location $frontendDir
     try {
-        & npm install --quiet
-        Write-Host "  Compiling production UI bundle (npm run build)..." -ForegroundColor Yellow
-        & npm run build
-        Write-Success "Frontend successfully built to frontend/dist."
+        & npm install --no-audit --no-fund
+        if ($LASTEXITCODE -eq 0) {
+            Write-Host "  Compiling production UI bundle (npm run build)..." -ForegroundColor Yellow
+            & npm run build
+            if ($LASTEXITCODE -eq 0) {
+                Write-Success "Frontend successfully built to frontend/dist."
+            } else {
+                Write-Warn "npm run build failed (exit code $LASTEXITCODE)."
+            }
+        } else {
+            Write-Warn "npm install failed (exit code $LASTEXITCODE)."
+        }
     } catch {
-        Write-Warn "npm build encountered a warning."
+        Write-Warn "npm build encountered a warning: $_"
     } finally {
         Pop-Location
     }
@@ -408,6 +438,11 @@ try:
     import edge_tts
     import faster_whisper
     import torch
+    import cv2
+    import rapidocr_onnxruntime
+    import librosa
+    import webview
+    from backend.app.main import app
     device = 'cuda' if torch.cuda.is_available() else 'cpu'
     print(f'DIAG_OK: PyTorch device={device}')
 except Exception as e:
