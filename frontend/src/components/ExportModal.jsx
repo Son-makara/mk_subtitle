@@ -1238,7 +1238,7 @@ export default function ExportModal({
       anti_copyright_zoom: parseFloat(antiCopyrightZoom) || 1.03,
       anti_copyright_color: antiCopyrightColor,
       anti_copyright_speed: parseFloat(antiCopyrightSpeed) || 1.03,
-      aspect_ratio: subSettings?.videoAspect || '16:9',
+      aspect_ratio: '16:9',
       mirror_horizontal: mirrorHorizontal,
       flip_vertical: flipVertical,
       rotate_angle: rotateAngle,
@@ -1461,7 +1461,7 @@ export default function ExportModal({
                     Unified Video Render Studio (Hardsub & Dubbing)
                   </div>
                   <div style={{ fontSize: '11px', color: 'var(--text-muted)' }}>
-                    Render video with burned subtitles, neural Khmer voiceover, 9:16 vertical canvas & AMF GPU acceleration.
+                    Render video with burned subtitles, neural Khmer voiceover & AMF GPU acceleration.
                   </div>
                 </div>
               </div>
@@ -1471,13 +1471,7 @@ export default function ExportModal({
             </div>
 
             {/* Quick Status Cards */}
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: '10px' }}>
-              <div style={{ backgroundColor: 'var(--bg-base)', border: '1px solid var(--border-color)', borderRadius: '8px', padding: '10px' }}>
-                <div style={{ fontSize: '10px', color: 'var(--text-muted)' }}>Aspect Ratio</div>
-                <div style={{ fontSize: '13px', fontWeight: 700, color: '#ec4899', marginTop: '2px' }}>
-                  {subSettings?.videoAspect || '16:9'}
-                </div>
-              </div>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '10px' }}>
               <div style={{ backgroundColor: 'var(--bg-base)', border: '1px solid var(--border-color)', borderRadius: '8px', padding: '10px' }}>
                 <div style={{ fontSize: '10px', color: 'var(--text-muted)' }}>Subtitles</div>
                 <div style={{ fontSize: '13px', fontWeight: 700, color: '#38bdf8', marginTop: '2px' }}>

@@ -176,8 +176,8 @@ def render_and_burn_video(req: VideoBurnRequest) -> str:
             outline_color=req.outline_color,
             alignment=align,
             margin_v=v_offset,
-            play_res_x=1080 if getattr(req, "aspect_ratio", "16:9") == "9:16" else probe.get("width", 1920),
-            play_res_y=1920 if getattr(req, "aspect_ratio", "16:9") == "9:16" else probe.get("height", 1080),
+            play_res_x=probe.get("width", 1920),
+            play_res_y=probe.get("height", 1080),
             enable_episode_badge=has_episode_badge,
             episode_badge_text=badge_text,
             episode_badge_position=getattr(req, "episode_badge_position", "top_left") or "top_left",
@@ -369,16 +369,6 @@ def render_and_burn_video(req: VideoBurnRequest) -> str:
         else:  # "blur" (Gaussian/Box blur)
             filter_chains.append(f"{current_v}split[vbase][vcrop];[vcrop]crop=x={crop_x}:y={crop_y}:w={crop_w}:h={crop_h},avgblur=sizeX=14:sizeY=14[vblur];[vbase][vblur]overlay={over_x}:{over_y}[vdelogo]")
         current_v = "[vdelogo]"
-
-    # 2.5 1-Click 9:16 Vertical Video Mode (TikTok / Reels / Shorts with Blurred Background)
-    if getattr(req, "aspect_ratio", "16:9") == "9:16":
-        filter_chains.append(
-            f"{current_v}split[v_fg_tiktok][v_bg_tiktok];"
-            f"[v_bg_tiktok]scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,avgblur=sizeX=25:sizeY=25,eq=brightness=-0.12[vbg_blur];"
-            f"[v_fg_tiktok]scale=1080:1920:force_original_aspect_ratio=decrease[vfg_scaled];"
-            f"[vbg_blur][vfg_scaled]overlay=(W-w)/2:(H-h)/2[vtiktok]"
-        )
-        current_v = "[vtiktok]"
 
     # 3. Subtitles Burn
     if has_subtitles and temp_ass_path.exists():

@@ -463,7 +463,6 @@ export default function App() {
       episodeBadgeStart: 1,
       episodeBadgePosition: 'top_left',
       episodeBadgeStyle: 'modern_pill',
-      videoAspect: '16:9',
       useAmfGpu: true,
       studioToolTab: 'blur'
     };
@@ -1470,8 +1469,7 @@ export default function App() {
       mirror_horizontal: Boolean(isCustomObject?.anti_copyright_flip !== undefined ? isCustomObject.anti_copyright_flip : subSettings.antiCopyrightFlip),
       flip_vertical: Boolean(isCustomObject?.flip_vertical !== undefined ? isCustomObject.flip_vertical : subSettings.flipVertical),
       rotate_angle: isCustomObject?.rotate_angle !== undefined ? isCustomObject.rotate_angle : (subSettings.rotateAngle || 0),
-      // Canvas Aspect Ratio (9:16 Vertical, 16:9 Landscape, 1:1)
-      aspect_ratio: isCustomObject?.aspect_ratio || subSettings.videoAspect || '16:9',
+      aspect_ratio: '16:9',
       // Multi-Track Audio Mixer Controls
       smart_ducking: subSettings.smartDucking !== false,
       original_audio_volume: subSettings.originalAudioVolume !== undefined ? (subSettings.originalAudioVolume > 1.5 ? subSettings.originalAudioVolume / 100 : subSettings.originalAudioVolume) : 1.0,
@@ -3310,7 +3308,7 @@ export default function App() {
         mirror_horizontal: Boolean(subSettings.antiCopyrightFlip),
         flip_vertical: Boolean(subSettings.flipVertical),
         rotate_angle: subSettings.rotateAngle || 0,
-        aspect_ratio: subSettings.videoAspect || '16:9',
+        aspect_ratio: '16:9',
         enable_episode_badge: Boolean(subSettings.enableEpisodeBadge),
         episode_badge_text: subSettings.episodeBadgeText || 'EP',
         episode_badge_start: parseInt(subSettings.episodeBadgeStart, 10) || 1,
@@ -4336,8 +4334,8 @@ export default function App() {
               ref={videoContainerRef}
               onDoubleClick={handleToggleFullscreen}
               style={{
-                aspectRatio: subSettings.videoAspect === '9:16' ? '9/16' : '16/9',
-                maxHeight: isFullscreen ? 'none' : (subSettings.videoAspect === '9:16' ? '280px' : '205px'),
+                aspectRatio: '16/9',
+                maxHeight: isFullscreen ? 'none' : '205px',
                 backgroundColor: '#000',
                 borderRadius: isFullscreen ? '0' : '8px',
                 border: isFullscreen ? 'none' : '1px solid var(--border-color)',
@@ -4353,30 +4351,6 @@ export default function App() {
             >
               {videoUrl ? (
                 <>
-                  {/* 9:16 Blurred Background Video for TikTok / Shorts / Reels */}
-                  {subSettings.videoAspect === '9:16' && (
-                    <video
-                      src={videoUrl}
-                      muted
-                      style={{
-                        position: 'absolute',
-                        width: '100%',
-                        height: '100%',
-                        objectFit: 'cover',
-                        filter: 'blur(16px) brightness(0.65)',
-                        transform: (subSettings.enableAntiCopyright && subSettings.antiCopyrightFlip) ? 'scaleX(-1.2) scaleY(1.2)' : 'scale(1.2)',
-                        pointerEvents: 'none',
-                        zIndex: 1
-                      }}
-                      ref={(el) => {
-                        if (el && videoRef.current && Math.abs(el.currentTime - videoRef.current.currentTime) > 0.3) {
-                          el.currentTime = videoRef.current.currentTime;
-                          if (videoRef.current.paused) el.pause(); else el.play().catch(() => {});
-                        }
-                      }}
-                    />
-                  )}
-
                   <video
                     ref={videoRef}
                     src={videoUrl}
@@ -4938,83 +4912,6 @@ export default function App() {
                   </button>
                 </div>
               </div>
-            </div>
-
-            {/* Aspect Ratio (TikTok / Reels 9:16) & Audio Mixer Quick Bar */}
-            <div
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'space-between',
-                padding: '4px 8px',
-                borderRadius: '6px',
-                backgroundColor: 'var(--bg-base)',
-                border: '1px solid var(--border-light)',
-                flexShrink: 0
-              }}
-            >
-              {/* Aspect Ratio Switcher */}
-              <div style={{ display: 'flex', alignItems: 'center', gap: '5px' }}>
-                <span style={{ fontSize: '10px', fontWeight: 600, color: 'var(--text-muted)' }}>ទម្រង់:</span>
-                <div style={{ display: 'flex', alignItems: 'center', gap: '2px', backgroundColor: 'var(--bg-elevated)', padding: '1px', borderRadius: '4px' }}>
-                  {[
-                    { id: '16:9', label: '16:9 ផ្តេក', icon: '🖥️' },
-                    { id: '9:16', label: '9:16 TikTok / Reels', icon: '📱' },
-                    { id: '1:1', label: '1:1 ការ៉េ', icon: '⏹️' }
-                  ].map((r) => {
-                    const isActive = (subSettings.videoAspect || '16:9') === r.id;
-                    return (
-                      <button
-                        key={r.id}
-                        type="button"
-                        onClick={() => handleUpdateSubSettings({ videoAspect: r.id })}
-                        style={{
-                          padding: '2px 6px',
-                          fontSize: '9px',
-                          fontWeight: isActive ? 700 : 500,
-                          borderRadius: '3px',
-                          border: 'none',
-                          backgroundColor: isActive ? (r.id === '9:16' ? '#ec4899' : 'var(--bg-base)') : 'transparent',
-                          color: isActive ? '#fff' : 'var(--text-muted)',
-                          boxShadow: isActive ? '0 1px 3px rgba(0,0,0,0.3)' : 'none',
-                          cursor: 'pointer',
-                          display: 'flex',
-                          alignItems: 'center',
-                          gap: '3px',
-                          transition: 'all 0.15s ease'
-                        }}
-                        title={`Switch Canvas Aspect Ratio to ${r.id}`}
-                      >
-                        <span>{r.icon}</span>
-                        <span>{r.label}</span>
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-
-              {/* Audio Mixer Quick Trigger */}
-              <button
-                type="button"
-                onClick={() => setAudioMixerModalOpen(true)}
-                style={{
-                  padding: '2px 8px',
-                  borderRadius: '4px',
-                  border: '1px solid rgba(56, 189, 248, 0.4)',
-                  backgroundColor: 'rgba(56, 189, 248, 0.12)',
-                  color: '#38bdf8',
-                  fontSize: '10px',
-                  fontWeight: 600,
-                  cursor: 'pointer',
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: '4px'
-                }}
-                title="Open Multi-Track Audio Mixer Panel"
-              >
-                <Sliders size={11} />
-                <span>🎚️ Mixer</span>
-              </button>
             </div>
 
             {/* CapCut-Style Unified Studio Tools Panel */}
@@ -5696,30 +5593,6 @@ export default function App() {
                       </div>
                     </div>
                   </div>
-
-                  <button
-                    type="button"
-                    onClick={() => setAudioMixerModalOpen(true)}
-                    style={{
-                      width: '100%',
-                      padding: '5px 0',
-                      borderRadius: '5px',
-                      border: '1px solid rgba(168, 85, 247, 0.4)',
-                      backgroundColor: 'rgba(168, 85, 247, 0.15)',
-                      color: '#d8b4fe',
-                      fontSize: '11px',
-                      fontWeight: 600,
-                      cursor: 'pointer',
-                      display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: 'center',
-                      gap: '5px',
-                      marginTop: '2px'
-                    }}
-                  >
-                    <Sliders size={12} />
-                    <span>🎚️ បើកផ្ទាំងលាយសំឡេង (Open Multi-Track Audio Mixer)</span>
-                  </button>
                 </div>
               )}
 

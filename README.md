@@ -1,21 +1,35 @@
 # MK Movie - Subtitle & Dubbing Studio
 
 > **Khmer AI Subtitle, Dubbing & Video Hard-Sub Studio**  
-> An all-in-one desktop and web application for automated video transcription (OpenAI Whisper & faster-whisper), AI translation to Khmer (Google Translate & Gemini 2.5/3.0 Flash), pitch-matched Edge-TTS multi-character voice dubbing, vocal separation (UVR AI), interactive timeline range STT selection, CapCut-style studio effects (interactive delogo/blur box, anti-copyright mirror & zoom, episode badges, dynamic watermarks), and hardware-accelerated (AMD AMF / NVIDIA NVENC / CPU) multi-episode batch video rendering.
+> An all-in-one desktop and web application for automated video transcription (OpenAI Whisper & faster-whisper), offline hardsub OCR extraction (RapidOCR), AI translation to Khmer (Google Translate, Gemini Flash, & offline NLLB-200), pitch-matched Edge-TTS multi-character voice dubbing, vocal separation (UVR AI), interactive timeline range STT selection, CapCut-style studio effects (interactive delogo/blur box, anti-copyright mirror & zoom, episode badges, dynamic watermarks), and hardware-accelerated (AMD AMF / NVIDIA NVENC / CPU) multi-episode batch video rendering.
 
 ---
 
-## ⚡ 1-Click All-in-One Setup (For Any New PC)
+## 💻 System Requirements (For Any Device)
+
+| Requirement | Recommended | Notes |
+| :--- | :--- | :--- |
+| **Operating System** | **Windows 10 / 11 (64-bit)** | 1-click `setup.bat` & `run.bat` are built for Windows. macOS & Linux are supported via [Manual Cross-Platform Setup](#-advanced-manual-step-by-step-installation). |
+| **Python** | **3.10 – 3.12** (3.11 recommended) | Installed automatically by `setup.bat` on Windows if missing. |
+| **Node.js** | **LTS (18+ / 20+ / 22+)** | Installed automatically by `setup.bat` on Windows if missing. |
+| **Disk Space** | **5–10 GB free** | Needed for Python `venv`, PyTorch/CUDA, Whisper models, Node packages, and video exports. |
+| **GPU (Optional)** | NVIDIA (CUDA 12.4) or AMD (AMF) | NVIDIA accelerates Whisper STT; AMD AMF & NVIDIA NVENC accelerate video rendering. Works on CPU too. |
+| **Khmer Fonts** | `Kantumruy Pro`, `Khmer OS Siemreap`, `Khmer OS Battambang`, `Noto Sans Khmer` | **Important on a new PC:** Install Khmer fonts on the OS so burned-in Khmer subtitles render cleanly instead of boxes (`□□□`). |
+| **Internet** | Required during setup & cloud tools | Needed for initial downloads, Edge-TTS dubbing, Google Translate, and Gemini API. |
+
+---
+
+## ⚡ 1-Click All-in-One Setup (For Any New Windows PC)
 
 > [!TIP]
-> **No manual software installation required!**  
-> You do **not** need to manually search for or install Python, Node.js, FFmpeg, or CUDA first. Simply run **`setup.bat`** on your new PC and it will automatically check, download, install, and configure everything needed for all studio tools to function at 100%.
+> **No manual software installation required on Windows!**  
+> You do **not** need to manually search for or install Python, Node.js, FFmpeg, or CUDA first. Simply run **`setup.bat`** on your new PC and it will automatically check, download, install, and configure everything needed.
 
 ### How to Install:
 
 1. **Download or Clone the Project**:
    ```powershell
-   git clone https://github.com/your-username/mk_subtitle.git
+   git clone https://github.com/Son-makara/mk_subtitle.git
    cd mk_subtitle
    ```
    *(Or download the ZIP from GitHub, right-click > **Extract All**, and open the folder)*.
@@ -26,32 +40,67 @@
 3. **What `setup.bat` does automatically**:
    - 🔍 **Python**: Detects existing Python (3.10–3.12) or installs Python 3.11 with PATH configuration automatically.
    - 📦 **Node.js & npm**: Checks for Node.js LTS; installs it automatically if missing.
-   - 🎥 **FFmpeg & FFprobe**: Automatically downloads and extracts official FFmpeg essentials directly into `tools\ffmpeg.exe` and `tools\ffprobe.exe`.
+   - 🎥 **FFmpeg & FFprobe**: Automatically downloads and extracts official FFmpeg essentials directly into `tools\ffmpeg.exe` and `tools\ffprobe.exe` (or copies from system PATH if already installed).
    - 🪟 **Microsoft Edge WebView2**: Verifies the desktop runtime is installed; installs silently if missing.
-   - 🐍 **Virtual Environment (`venv`)**: Creates an isolated Python environment and installs all requirements (`requirements.txt`).
-   - ⚡ **GPU Auto-Detection (CUDA)**: Automatically checks for an NVIDIA graphics card and installs CUDA 12.4 PyTorch acceleration (or optimizes for CPU/AMD AMF).
-   - 🎨 **Frontend UI**: Automatically installs packages and builds the production React 19 / Vite interface (`frontend/dist`).
-   - 🤖 **AI Models**: Verifies the UVR vocal separation model and pre-caches the Whisper AI speech model.
-   - 🚀 **1-Click Launch**: Displays a health check summary and offers to launch the studio immediately!
+   - 🐍 **Virtual Environment (`venv`)**: Creates an isolated Python environment and installs all requirements from [`requirements.txt`](requirements.txt).
+   - ⚡ **GPU Auto-Detection (CUDA)**: Automatically checks for an NVIDIA graphics card and installs CUDA 12.4 PyTorch acceleration (or keeps standard CPU/AMD AMF support).
+   - 🎨 **Frontend UI**: Automatically installs packages (`npm install`) and builds the production React 19 / Vite interface (`frontend/dist`).
+   - 🤖 **AI Models**: Verifies the bundled UVR vocal separation model (`models/UVR-MDX-NET-Voc_FT.fp16acc.tflite`) and pre-caches the `faster-whisper` `base` speech model.
+   - 🚀 **1-Click Launch**: Runs a backend import diagnostic and offers to launch the studio immediately!
+
+4. **Optional Extra Packages (If Needed on the New Device)**:
+   Activate `venv` and install these optional libraries for extra capabilities:
+   ```powershell
+   .\venv\Scripts\Activate.ps1
+
+   # Recommended for full AI UVR-MDX-NET vocal/BGM separation
+   # (Without librosa, UVR automatically falls back to FFmpeg phase isolation)
+   pip install librosa
+
+   # Optional: 100% offline Meta NLLB-200 translation & Meta MMS-TTS Khmer voice
+   pip install transformers
+
+   # Optional: Only if you want to compile a standalone Windows .exe
+   pip install pyinstaller
+   ```
+
+---
+
+## 🔄 Moving to Another Device (Portability Checklist)
+
+Because heavy binaries, local caches, and personal API keys are excluded by [`.gitignore`](.gitignore), keep these points in mind when setting up on a second PC:
+
+- **What is NOT synced by Git**:
+  - `venv/`, `node_modules/`, `frontend/dist/`, and `tools/ffmpeg.exe` / `tools/ffprobe.exe` *(re-created automatically by `setup.bat`)*.
+  - `storage/settings.json` *(your saved Gemini API key, OAuth config, and studio tool presets)*.
+  - `storage/uploads/`, `storage/audio_cache/`, `storage/exports/`, and `storage/webview_profile/`.
+  - Downloaded AI weights (`%USERPROFILE%\.cache\huggingface`, `%USERPROFILE%\.cache\whisper`, and any `models/*.pt`).
+- **Migrating Your Settings & API Keys**:
+  - Either re-enter your Gemini API key in **Settings (⚙️)** on the new PC, or copy `storage/settings.json` from your old device into `storage/settings.json` on the new device.
+- **Installing Khmer Fonts on a Fresh PC**:
+  - Windows does not include all Khmer studio fonts by default (`Kantumruy Pro`, `Khmer OS Siemreap`, `Khmer OS Battambang`, `Khmer OS Muol`). Download and install your preferred Khmer `.ttf` fonts (**Right-click > Install for all users**) so FFmpeg hard-sub rendering displays Khmer script properly.
+- **Portable Standalone `.exe` Option (No Python/Node Required on Target PC)**:
+  - On your build PC, run `.\run.bat build` (or `python desktop_app.py --build`) to generate `dist\MK-Subtitle-Studio\MK-Subtitle-Studio.exe`.
+  - Before copying `dist\MK-Subtitle-Studio\` to another Windows PC, verify that `dist\MK-Subtitle-Studio\tools\ffmpeg.exe` and `ffprobe.exe` exist (if missing, copy them from `tools\`).
 
 ---
 
 ## 🛠️ How All Studio Tools Function Out of the Box
 
-Once `setup.bat` finishes, every feature in the studio is fully operational:
+Once `setup.bat` (or manual setup) finishes, every feature in the studio is ready:
 
-| Feature / Tool | Status After `setup.bat` | Hardware Acceleration |
+| Feature / Tool | Status After Setup | Hardware Acceleration / Notes |
 | :--- | :--- | :--- |
 | **🎙️ Speech-to-Text (STT)** | **Ready** — OpenAI Whisper & faster-whisper with Silero VAD | NVIDIA CUDA (4x speedup) or CPU INT8 |
 | **🔍 Video OCR Hardsub Extractor** | **Ready** — Extract on-screen subtitles directly from video frames (RapidOCR) | 100% Offline ONNX Engine + Live ROI Preview |
 | **🎯 Timeline Range STT** | **Ready** — Select missed speech with `Shift + Drag` | Instant Segment Extraction & Transcription |
-| **🌐 Translation to Khmer** | **Ready** — 100% Free Google Translate + Google Gemini Flash API | Cloud API (Instant) |
+| **🌐 Translation to Khmer** | **Ready** — 100% Free Google Translate + Gemini Flash API (+ optional offline NLLB-200) | Cloud API (Instant) / Offline (`transformers`) |
 | **🗣️ Multi-Character Dubbing**| **Ready** — Edge-TTS Neural voices (`Piseth`, `Sreymom`, Elder, Child, Villain) | Auto Lip-Sync & Pitch-Preserved Speed Fit |
-| **🎵 UVR Vocal Separation** | **Ready** — MDX-Net AI Vocal & Background Music isolation | AI-Edge LiteRT / TFLite engine |
+| **🎵 UVR Vocal Separation** | **Ready** — MDX-Net AI Vocal & Background Music isolation (`librosa` recommended; FFmpeg fallback built in) | AI-Edge LiteRT / TFLite engine |
 | **🎛️ CapCut Studio Tools** | **Ready** — Interactive Delogo Blur, Anti-Copyright, Ep Badges, Watermark | Real-time Video Canvas & GPU Burning |
 | **🎬 Video Hardsub Burning** | **Ready** — High-speed video rendering with custom watermark & styles | AMD AMF (`h264_amf`) / NVIDIA NVENC / CPU |
 | **🎞️ Batch Concat Demuxer** | **Ready** — Multi-episode merging without re-encoding in seconds | FFmpeg Stream Copy |
-| **🖥️ Desktop Application** | **Ready** — Lightweight native Windows window with splash screen | Microsoft Edge WebView2 |
+| **🖥️ Desktop Application** | **Ready** — Lightweight native window with splash screen | Microsoft Edge WebView2 (Windows) / PyWebView |
 
 ---
 
@@ -63,33 +112,45 @@ Simply double-click:
 ```text
 run.bat
 ```
-*(The launcher automatically detects your `venv` virtual environment and opens the clean native desktop window)*.
+*(The launcher automatically detects a compiled `.exe` or your `venv` virtual environment and opens the native desktop window)*.
 
 Or run directly from an activated terminal:
 ```powershell
 python desktop_app.py
 ```
 
+To build a portable standalone `.exe` package:
+```powershell
+.\run.bat build
+```
+
 ---
 
-### Option 2: Web Browser & Development Mode
+### Option 2: Web Browser & Development Mode (Windows / macOS / Linux)
 
-If you prefer using your default browser (Chrome, Edge, Brave) or want live code hot-reloading:
+If you prefer using your browser (Chrome, Edge, Brave) or want live hot-reloading:
 
 1. **Start the FastAPI Backend**:
    ```powershell
+   # Windows PowerShell
    .\venv\Scripts\Activate.ps1
+   uvicorn backend.app.main:app --host 127.0.0.1 --port 8800 --reload
+   ```
+   ```bash
+   # macOS / Linux
+   source venv/bin/activate
    uvicorn backend.app.main:app --host 127.0.0.1 --port 8800 --reload
    ```
 
 2. **Start the Frontend Vite Dev Server** *(in a second terminal)*:
-   ```powershell
+   ```bash
    cd frontend
    npm run dev
    ```
 
 3. Open your browser and navigate to:  
-   👉 **`http://localhost:5173`** (or `http://127.0.0.1:8800` for backend production bundle)
+   👉 **`http://localhost:5173`** *(dev server proxies `/api` to `http://127.0.0.1:8800`)*  
+   Or **`http://127.0.0.1:8800`** to serve the compiled `frontend/dist` production bundle directly from FastAPI.
 
 ---
 
@@ -97,22 +158,21 @@ If you prefer using your default browser (Chrome, Edge, Brave) or want live code
 
 The studio comes with **100% free built-in Google Translate** (no API key required).
 
-If you want enhanced context-aware movie subtitle translations using Google Gemini:
+If you want enhanced context-aware movie subtitle translations, Dub-Fit polishing, or AI cover/title suggestions using Google Gemini:
 1. Click **Settings (⚙️)** in the studio top bar.
 2. Enter your **Google Gemini API Key** (Get free from [aistudio.google.com](https://aistudio.google.com/app/apikey)).
-3. The studio automatically verifies the key and enables smart fallback across Gemini models:
-   - `gemini-2.5-flash`
-   - `gemini-3-flash-preview`
-   - `gemini-3.1-flash-lite-preview`
-4. The key is securely stored in local cache and `.env` for seamless offline/online workflows.
+3. The studio automatically verifies the key against Google's API and enables smart fallback across discovered Gemini models (such as `gemini-3-flash-preview`, `gemini-3.1-flash-lite-preview`, `gemini-2.0-flash`, `gemini-1.5-flash`).
+4. Your API key and persistent studio settings are saved locally in **`storage/settings.json`** (and browser `localStorage`) — never committed to Git.
 
-```ini
-# .env (in project root - auto-updated by Settings Modal)
-GEMINI_API_KEY=your_gemini_api_key_here
-MK_HOST=127.0.0.1
-MK_PORT=8800
-MK_DEBUG=True
+You can also pass keys or server overrides via environment variables when launching `uvicorn` manually:
+```powershell
+# PowerShell example (optional overrides read by backend/app/config.py & main.py)
+$env:GEMINI_API_KEY="your_gemini_api_key_here"
+$env:MK_HOST="127.0.0.1"
+$env:MK_PORT="8800"
+$env:MK_DEBUG="True"
 ```
+*(Note: `desktop_app.py` / `run.bat` automatically binds `127.0.0.1` on port `8800` or the next free port if `8800` is busy.)*
 
 ---
 
@@ -152,7 +212,7 @@ graph TD
 - **Integrated Khmer Auto-Translate**: Automatically translates extracted text to Khmer via Google Translate or Gemini Flash and adds them directly to the Timeline.
 
 ### 3. 🎛️ CapCut-Style Unified Studio Tools Panel
-Integrated directly beneath the video player with persistent auto-saving (`/api/settings/studio`):
+Integrated directly beneath the video player with persistent auto-saving (`/api/settings/studio` -> `storage/settings.json`):
 - **🔲 Blur Box (Interactive Delogo)**: Drag-and-drop on-screen blur box to conceal foreign TV station watermarks. Supports Rectangle, Rounded Box, and Oval shapes with adjustable blur strength and borders.
 - **🏷️ Watermark Branding**: Add custom logo images or styled channel text with opacity, positioning, and **Auto-Move Mode** (shifts positions every X seconds to bypass platform copyright fingerprinting).
 - **🪞 Mirror & Shield Protection**: Horizontal flip, vertical flip, degree rotation, subtle zoom (e.g. 1.03x), and video speed adjustment to avoid copyright strikes.
@@ -163,7 +223,7 @@ Integrated directly beneath the video player with persistent auto-saving (`/api/
 - **🎬 Episode Badges**: Automatic episode overlay badges (e.g. `ភាគទី 01` / `EP 01`) with styled modern pills, cinema badges, and position anchors.
 - **⚡ Tools & GPU Engine**: Switch instantly between **⚡ AMD AMF Hardware GPU Acceleration (`h264_amf`)** and **🖥️ CPU Software Encoding (`libx264`)**.
 
-### 3. 👥 Series Cast Manager & Multi-Character Dubbing
+### 4. 👥 Series Cast Manager & Multi-Character Dubbing
 - **🎭 Character Personas**: Assign roles to characters across episodes:
   - 👨 `Piseth` (Male Lead / Narrator)
   - 👩 `Sreymom` (Female Lead)
@@ -173,14 +233,14 @@ Integrated directly beneath the video player with persistent auto-saving (`/api/
   - 🦹 `Deep Villain` (តួអង្គកាច / Antagonist)
 - **Cast Manager Modal**: Store character profiles in local storage for recurring multi-episode series.
 
-### 4. ⚡ Audio Timing, Lip-Sync & Dub-Fit Engine
+### 5. ⚡ Audio Timing, Lip-Sync & Dub-Fit Engine
 - **⚡ AI Dub-Fit Polish**: Re-phrases and condenses Khmer translations to match the exact duration of the original on-screen dialogue without sentence clipping.
 - **🎯 Strict Lip-Sync**: Snaps all dubbed audio start times to align with character mouth movements on screen.
 - **⚡ Auto Speed-Stretch Fit**: Calculates exact tempo multipliers to fit speech inside tight dialogue slots with zero pitch distortion.
 - **⚠️ Overlaps & Ripple Align**: Detects speech collisions and auto-ripples downstream lines to prevent overlapping speech.
 - **Auto-Merge Same Speaker Dialogue**: Automatically combines consecutive short lines spoken by the same character.
 
-### 5. ⌨️ Pro-Studio Keyboard Shortcuts
+### 6. ⌨️ Pro-Studio Keyboard Shortcuts
 
 | Shortcut | Action |
 | :--- | :--- |
@@ -202,35 +262,41 @@ Integrated directly beneath the video player with persistent auto-saving (`/api/
 
 ```text
 mk_subtitle/
-├── setup.bat                     # ⚡ 1-Click All-in-One Automated Setup (Run this first!)
+├── setup.bat                     # ⚡ 1-Click All-in-One Automated Setup (Windows)
 ├── setup.ps1                     # Complete PowerShell setup engine
-├── run.bat                       # Quick desktop launcher (venv-aware)
-├── desktop_app.py                # Native PyWebView desktop launcher
+├── run.bat                       # Quick desktop launcher (venv & .exe aware)
+├── build_desktop_exe.bat         # PyInstaller standalone Windows .exe builder
+├── desktop_app.py                # Native PyWebView desktop launcher & --build script
 ├── requirements.txt              # Backend Python dependencies
+├── test_suite.py                 # Automated smoke test for parser, translation, TTS & render
 ├── backend/
-│   ├── app/
-│   │   ├── main.py               # FastAPI application & REST endpoints
-│   │   ├── config.py             # System paths, storage & FFmpeg discovery
-│   │   ├── models/               # Pydantic schemas (subtitles, requests)
-│   │   └── services/
-│   │       ├── whisper_stt.py    # OpenAI Whisper & faster-whisper with range STT
-│   │       ├── translator.py     # Gemini & Google Translate services
-│   │       ├── tts_engine.py     # Edge-TTS multi-voice synthesis & pitch shifting
-│   │       ├── audio_mixer.py    # BGM auto-ducking & vocal mixing
-│   │       ├── vocal_separator.py# UVR vocal & BGM isolation
-│   │       └── ffmpeg_runner.py  # Hard-sub burning, delogo blur, AMF GPU encoder
+│   ├── requirements.txt          # Core backend requirements copy
+│   └── app/
+│       ├── main.py               # FastAPI application & REST endpoints
+│       ├── config.py             # System paths, storage & FFmpeg discovery
+│       ├── models/               # Pydantic schemas (subtitles, requests)
+│       └── services/
+│           ├── whisper_stt.py    # OpenAI Whisper & faster-whisper with range STT
+│           ├── video_ocr.py      # Offline RapidOCR hardsub frame extractor
+│           ├── translator.py     # Gemini, Google Translate & offline NLLB services
+│           ├── tts_engine.py     # Edge-TTS multi-voice synthesis & pitch shifting
+│           ├── audio_mixer.py    # BGM auto-ducking & vocal mixing
+│           ├── vocal_separator.py# UVR TFLite vocal & BGM isolation (+ FFmpeg fallback)
+│           ├── subtitle_parser.py# SRT / VTT / ASS parsing & overlap auto-fix
+│           ├── image_generator.py# AI cover generation & Khmer title suggestions
+│           └── ffmpeg_runner.py  # Hard-sub burning, delogo blur, AMF/NVENC GPU encoder
 ├── frontend/
 │   ├── src/
-│   │   ├── components/           # UI components (Timeline, Queue, ExportModal, CastManagerModal)
-│   │   ├── utils/                # Time formatting, audio aligner & theme helpers
+│   │   ├── components/           # UI components (Timeline, Queue, ExportModal, OCR, Mixer, etc.)
+│   │   ├── utils/                # Time formatting, audio aligner, downloader & theme helpers
 │   │   ├── App.jsx               # Main React Studio layout & state
 │   │   └── main.jsx              # React DOM entry
-│   ├── dist/                     # Compiled production UI bundle (served by backend)
+│   ├── dist/                     # Compiled production UI bundle (created by npm run build)
 │   └── package.json              # Vite & React dependencies
-├── storage/                      # Audio cache, uploads & rendered exports
+├── storage/                      # Local settings.json, audio cache, uploads & rendered exports
 ├── assets/                       # Branding logos & app icons
-├── tools/                        # FFmpeg & FFprobe binaries (ffmpeg.exe, ffprobe.exe)
-├── models/                       # UVR model & Whisper weights
+├── tools/                        # FFmpeg & FFprobe binaries (created by setup.bat)
+├── models/                       # UVR TFLite model & Whisper asset files
 └── README.md                     # Documentation
 ```
 
@@ -238,18 +304,21 @@ mk_subtitle/
 
 ## 🔧 Advanced: Manual Step-by-Step Installation
 
-If you prefer installing tools manually without using `setup.bat`:
+If you prefer installing tools manually without `setup.bat`, or are setting up on **macOS / Linux**:
 
 <details>
-<summary><b>Click to expand manual setup instructions</b></summary>
+<summary><b>Click to expand manual setup instructions (Windows, macOS & Linux)</b></summary>
 
-### 1. Prerequisites Download Links:
-- **Python**: [python.org/downloads](https://www.python.org/downloads/) (3.10–3.12, remember to check `[X] Add python.exe to PATH`).
+### 1. Prerequisites:
+- **Python**: [python.org/downloads](https://www.python.org/downloads/) (3.10–3.12; on Windows, check `[X] Add python.exe to PATH`).
 - **Node.js**: [nodejs.org](https://nodejs.org/) (LTS version).
-- **FFmpeg**: [gyan.dev/ffmpeg/builds](https://www.gyan.dev/ffmpeg/builds/) (extract `ffmpeg.exe` and `ffprobe.exe` into `tools/`).
+- **FFmpeg & FFprobe**:
+  - **Windows**: [gyan.dev/ffmpeg/builds](https://www.gyan.dev/ffmpeg/builds/) — extract `ffmpeg.exe` and `ffprobe.exe` into `tools/` (or install via `winget install Gyan.FFmpeg`).
+  - **macOS**: `brew install ffmpeg python@3.11 node`
+  - **Ubuntu / Debian**: `sudo apt update && sudo apt install -y ffmpeg python3 python3-venv python3-pip nodejs npm`
 - **Git**: [git-scm.com](https://git-scm.com/).
 
-Or install all at once via Windows Package Manager:
+Or install prerequisites at once on Windows via `winget`:
 ```powershell
 winget install -e --id Python.Python.3.11 --override "/passive InstallAllUsers=1 PrependPath=1"
 winget install -e --id OpenJS.NodeJS.LTS
@@ -257,18 +326,19 @@ winget install -e --id Gyan.FFmpeg
 winget install -e --id Microsoft.EdgeWebView2Runtime
 ```
 
-### 2. Manual Commands:
+### 2. Setup Commands (Windows PowerShell):
 ```powershell
 # 1. Create and activate virtual environment
 python -m venv venv
 Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass
 .\venv\Scripts\Activate.ps1
 
-# 2. Install backend dependencies
+# 2. Install backend dependencies (+ librosa for UVR AI vocal removal)
 python -m pip install --upgrade pip
 pip install -r requirements.txt
+pip install librosa
 
-# (Optional: If NVIDIA GPU, install CUDA PyTorch):
+# (Optional: If NVIDIA GPU, install CUDA 12.4 PyTorch):
 # pip install torch torchvision torchaudio --index-url https://download.pytorch.org/whl/cu124
 
 # 3. Build frontend bundle
@@ -279,6 +349,36 @@ cd ..
 
 # 4. Launch Studio
 .\run.bat
+```
+
+### 3. Setup Commands (macOS / Linux):
+```bash
+# 1. Create and activate virtual environment
+python3 -m venv venv
+source venv/bin/activate
+
+# 2. Install backend dependencies (+ librosa for UVR AI vocal removal)
+python -m pip install --upgrade pip
+pip install -r requirements.txt
+pip install librosa
+
+# 3. Build frontend bundle
+cd frontend
+npm install
+npm run build
+cd ..
+
+# 4. Launch Studio (Browser mode or PyWebView desktop window)
+uvicorn backend.app.main:app --host 127.0.0.1 --port 8800
+# Or: python desktop_app.py
+```
+
+### 4. Verify Installation on the New Device:
+```powershell
+# Check FFmpeg & API status
+.\tools\ffmpeg.exe -version
+# Or run the built-in smoke test (with venv activated):
+python test_suite.py
 ```
 </details>
 
@@ -297,8 +397,8 @@ cd ..
 ---
 
 ### 2. Windows SmartScreen or Antivirus Prompt
-- **Symptom**: Windows displays *"Windows protected your PC"* when launching `setup.bat`.
-- **Solution**: Click **More info** > **Run anyway**. This appears because `setup.bat` was downloaded from the internet.
+- **Symptom**: Windows displays *"Windows protected your PC"* when launching `setup.bat` or `MK-Subtitle-Studio.exe`.
+- **Solution**: Click **More info** > **Run anyway**. This appears because scripts/executables downloaded from the internet are not code-signed.
 
 ---
 
@@ -310,11 +410,32 @@ cd ..
      npm run build
      cd ..
      ```
-  2. Verify **Microsoft Edge WebView2 Runtime** is installed. `setup.bat` installs it automatically, or download from [Microsoft Edge WebView2](https://developer.microsoft.com/en-us/microsoft-edge/webview2/).
+  2. Verify **Microsoft Edge WebView2 Runtime** is installed on Windows. `setup.bat` installs it automatically, or download from [Microsoft Edge WebView2](https://developer.microsoft.com/en-us/microsoft-edge/webview2/).
 
 ---
 
-### 4. GPU Acceleration (CUDA) Check
+### 4. Khmer Subtitles Render as Boxes (`□□□`) on a New PC
+- **Cause**: The new device does not have the selected Khmer font installed at the OS level, so FFmpeg's `libass` subtitle renderer cannot find the glyph shapes.
+- **Solution**: Install Khmer Unicode fonts (such as `Kantumruy Pro`, `Khmer OS Siemreap`, `Khmer OS Battambang`, or `Noto Sans Khmer`) on the PC, then restart MK Subtitle Studio so `/api/system/fonts` refreshes the font list.
+
+---
+
+### 5. UVR Vocal Separation Uses FFmpeg Fallback Instead of AI Model
+- **Cause**: `librosa` is not installed in `venv`, or `models/UVR-MDX-NET-Voc_FT.fp16acc.tflite` is missing.
+- **Solution**: Activate `venv` and run:
+  ```powershell
+  pip install librosa
+  ```
+
+---
+
+### 6. FFmpeg Not Found When Running on Another Device
+- **Cause**: `tools/ffmpeg.exe` and `tools/ffprobe.exe` are not tracked in Git.
+- **Solution**: Run `setup.bat` (which downloads them automatically into `tools/`), or install FFmpeg on your system PATH (`winget install Gyan.FFmpeg` / `brew install ffmpeg` / `apt install ffmpeg`).
+
+---
+
+### 7. GPU Acceleration (CUDA) Check
 - Check whether PyTorch recognizes your NVIDIA GPU:
   ```powershell
   .\venv\Scripts\python.exe -c "import torch; print('CUDA available:', torch.cuda.is_available(), 'Device:', torch.cuda.get_device_name(0) if torch.cuda.is_available() else 'CPU')"
@@ -326,11 +447,9 @@ cd ..
 
 ---
 
-### 5. Port Conflict (Port 8800 Already in Use)
-- `desktop_app.py` automatically detects in-use ports and binds to the next available free port (8801, 8802, etc.). You can also specify a custom port in `.env`:
-  ```ini
-  MK_PORT=8890
-  ```
+### 8. Port Conflict (Port 8800 Already in Use)
+- `desktop_app.py` automatically detects in-use ports and binds to the next available free port (`8801`, `8802`, etc.).
+- When running `uvicorn` manually, pass a different port (e.g., `--port 8890`) or set `$env:MK_PORT=8890`.
 
 ---
 
