@@ -31,6 +31,13 @@ if not defined BUILD_PY_CMD (
 )
 if not defined BUILD_PY_CMD (
     if exist "venv\Scripts\python.exe" (
+        echo [INFO] PyInstaller is not installed in venv. Installing it now...
+        "venv\Scripts\python.exe" -m pip install --upgrade pyinstaller
+        if errorlevel 1 (
+            echo [ERROR] Could not install PyInstaller. Check your internet connection and retry.
+            if "%~1"=="" pause
+            exit /b 1
+        )
         set BUILD_PY_CMD="venv\Scripts\python.exe"
     ) else (
         set BUILD_PY_CMD=python
