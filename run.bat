@@ -38,10 +38,6 @@ start "" python desktop_app.py
 exit /b 0
 
 :do_build
-if exist "venv\Scripts\python.exe" (
-    "venv\Scripts\python.exe" desktop_app.py --build
-) else (
-    python desktop_app.py --build
-)
+call "%~dp0build_desktop_exe.bat" nopause
 if "%~2"=="" pause
 exit /b %ERRORLEVEL%

@@ -98,14 +98,14 @@
    - 🚀 **1-Click Launch & Desktop Shortcut**: Runs a backend import diagnostic, automatically creates a **`MK Subtitle Studio`** shortcut on your Windows Desktop, and offers to launch immediately!
 
 4. **Optional Extra Packages (Only If Needed)**:
-   `setup.bat` already installs all core studio dependencies from [`requirements.txt`](requirements.txt) (including `faster-whisper`, `rapidocr-onnxruntime`, `opencv-python`, `edge-tts`, `ai-edge-litert`, and `librosa` for UVR AI vocal separation). You only need these optional extras if you use offline HuggingFace models or build `.exe` packages:
+   `setup.bat` already installs all core studio dependencies from [`requirements.txt`](requirements.txt) (including `faster-whisper`, `rapidocr-onnxruntime`, `opencv-python`, `edge-tts`, `ai-edge-litert`, and `librosa` for UVR AI vocal separation) plus **PyInstaller** for building `.exe` packages. You only need these optional extras if you use offline HuggingFace models or PyInstaller is missing on an older setup:
    ```powershell
    .\venv\Scripts\Activate.ps1
 
    # Optional: 100% offline Meta NLLB-200 translation & Meta MMS-TTS Khmer voice
    pip install transformers
 
-   # Optional: Only if you want to compile a standalone Windows .exe
+   # Optional: Only if `build_desktop_exe.bat` reports PyInstaller is missing
    pip install pyinstaller
    ```
 

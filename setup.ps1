@@ -319,6 +319,14 @@ if ($LASTEXITCODE -ne 0) {
 }
 Write-Success "All backend Python libraries installed successfully."
 
+Write-Host "  Installing PyInstaller (needed for building the standalone .exe)..." -ForegroundColor Yellow
+& $venvPip install --upgrade pyinstaller
+if ($LASTEXITCODE -ne 0) {
+    Write-Warn "PyInstaller installation failed; build_desktop_exe.bat will retry it when needed."
+} else {
+    Write-Success "PyInstaller installed successfully."
+}
+
 # -------------------------------------------------------------------------
 # STEP 6: Hardware Acceleration (NVIDIA CUDA Auto-Configuration)
 # -------------------------------------------------------------------------
