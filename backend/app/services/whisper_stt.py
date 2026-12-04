@@ -7,11 +7,119 @@ from pathlib import Path
 from typing import List, Optional, Tuple
 import numpy as np
 
-from ..config import UPLOADS_DIR, AUDIO_CACHE_DIR, FFMPEG_PATH, SUBPROCESS_FLAGS
+from ..config import UPLOADS_DIR, AUDIO_CACHE_DIR, FFMPEG_PATH, SUBPROCESS_FLAGS, BASE_DIR
 from ..models.subtitle import SubtitleItem
 
 # Lazy-loaded whisper model cache
 _WHISPER_MODELS = {}
+_FASTER_WHISPER_MODELS = {}
+
+
+def _candidate_model_roots() -> List[Path]:
+    """Returns every folder where bundled AI models may live (dev + PyInstaller builds)."""
+    roots = [
+        BASE_DIR,
+        BASE_DIR / "_internal",
+        Path(getattr(sys, "_MEIPASS", BASE_DIR)),
+    ]
+    try:
+        roots.append(Path(__file__).resolve().parents[3])
+        roots.append(Path(__file__).resolve().parents[3] / "dist" / "MK-Subtitle-Studio")
+    except Exception:
+        pass
+    roots.append(Path(sys.executable).parent if getattr(sys, "frozen", False) else BASE_DIR)
+
+    unique = []
+    seen = set()
+    for root in roots:
+        try:
+            resolved = str(root.resolve())
+        except Exception:
+            resolved = str(root)
+        if resolved not in seen:
+            seen.add(resolved)
+            unique.append(Path(resolved))
+    return unique
+
+
+def _find_local_whisper_checkpoint(model_name: str) -> Optional[Path]:
+    """Finds a bundled OpenAI-Whisper .pt checkpoint so STT never needs to download it."""
+    candidates = []
+    for root in _candidate_model_roots():
+        candidates.extend([
+            root / "models" / "whisper" / f"{model_name}.pt",
+            root / "models" / f"{model_name}.pt",
+            root / "whisper" / f"{model_name}.pt",
+        ])
+    candidates.append(Path.home() / ".cache" / "whisper" / f"{model_name}.pt")
+    for path in candidates:
+        if path.exists() and path.is_file() and path.stat().st_size > 1024 * 1024:
+            return path
+    return None
+
+
+def _find_local_faster_whisper_model(model_name: str) -> Optional[Path]:
+    """Finds a bundled CTranslate2 faster-whisper model directory (avoids HuggingFace downloads)."""
+    folder_names = [
+        model_name,
+        f"faster-whisper-{model_name}",
+        f"faster-whisper-{model_name}-ct2",
+        f"{model_name}-ct2",
+    ]
+    parent_names = ["faster-whisper", "whisper-ct2", "ct2", "whisper"]
+    candidates = []
+    for root in _candidate_model_roots():
+        for parent in parent_names:
+            for folder in folder_names:
+                candidates.append(root / "models" / parent / folder)
+        for folder in folder_names:
+            candidates.append(root / "models" / folder)
+    for path in candidates:
+        if (path / "model.bin").exists() and (path / "config.json").exists():
+            return path
+
+    # Also support models already inside the HuggingFace cache (no symlink/download needed).
+    try:
+        import glob
+        hf_home = os.environ.get("HF_HOME")
+        cache_root = os.path.join(hf_home, "hub") if hf_home else os.path.join(
+            os.path.expanduser("~"), ".cache", "huggingface", "hub"
+        )
+        snapshots = glob.glob(os.path.join(
+            cache_root, f"models--Systran--faster-whisper-{model_name}", "snapshots", "*"
+        ))
+        for snap in sorted(snapshots, reverse=True):
+            p = Path(snap)
+            if (p / "model.bin").exists() and (p / "config.json").exists():
+                return p
+    except Exception:
+        pass
+    return None
+
+
+def _load_faster_whisper_model(WhisperModel, model_name: str, device: str, compute_type: str):
+    """Loads a local model first, then falls back to the built-in base model instead of failing."""
+    local_path = _find_local_faster_whisper_model(model_name)
+    source = str(local_path) if local_path else model_name
+    print(f"Loading faster-whisper model '{model_name}' from {source} on {device} ({compute_type})...")
+    try:
+        return WhisperModel(
+            source,
+            device=device,
+            compute_type=compute_type,
+            cpu_threads=max(1, (os.cpu_count() or 4) - 1)
+        )
+    except Exception as err:
+        if model_name == "base":
+            raise
+        print(f"faster-whisper '{model_name}' failed ({err}); retrying with bundled/base model...")
+        base_path = _find_local_faster_whisper_model("base")
+        return WhisperModel(
+            str(base_path) if base_path else "base",
+            device=device,
+            compute_type=compute_type,
+            cpu_threads=max(1, (os.cpu_count() or 4) - 1)
+        )
 
 # Media directory search cache to track folders where user videos are located
 KNOWN_MEDIA_DIRS = set()
@@ -387,9 +495,6 @@ def _ensure_whisper_assets_patched():
 
     whisper.tokenizer.get_encoding = robust_get_encoding
 
-# Cached faster-whisper models
-_FASTER_WHISPER_MODELS = {}
-
 def _patch_av_open():
     """Patches av.open to gracefully handle PyAV 19+ metadata_errors keyword removal"""
     try:
@@ -444,12 +549,8 @@ def run_faster_whisper_transcribe_sync(
 
     try:
         if cache_key not in _FASTER_WHISPER_MODELS:
-            print(f"Loading faster-whisper model '{chosen_model}' on {device} ({compute_type})...")
-            _FASTER_WHISPER_MODELS[cache_key] = WhisperModel(
-                chosen_model,
-                device=device,
-                compute_type=compute_type,
-                cpu_threads=max(1, (os.cpu_count() or 4) - 1)
+            _FASTER_WHISPER_MODELS[cache_key] = _load_faster_whisper_model(
+                WhisperModel, chosen_model, device, compute_type
             )
         model = _FASTER_WHISPER_MODELS[cache_key]
     except Exception as model_err:
@@ -555,14 +656,18 @@ def _run_standard_whisper_sync(
     chosen_model = model_size if model_size in ["tiny", "base", "small", "medium"] else "base"
     
     if chosen_model not in _WHISPER_MODELS:
-        print(f"Loading standard Whisper model '{chosen_model}' onto CPU...")
+        local_checkpoint = _find_local_whisper_checkpoint(chosen_model)
+        model_source = str(local_checkpoint) if local_checkpoint else chosen_model
+        print(f"Loading standard Whisper model '{chosen_model}' from {model_source} onto CPU...")
         try:
-            _WHISPER_MODELS[chosen_model] = whisper.load_model(chosen_model, device="cpu")
+            _WHISPER_MODELS[chosen_model] = whisper.load_model(model_source, device="cpu")
         except Exception as e:
-            print(f"Failed to load '{chosen_model}' ({e}), falling back to 'base'...")
+            print(f"Failed to load '{chosen_model}' ({e}), falling back to bundled 'base'...")
             chosen_model = "base"
             if "base" not in _WHISPER_MODELS:
-                _WHISPER_MODELS["base"] = whisper.load_model("base", device="cpu")
+                base_checkpoint = _find_local_whisper_checkpoint("base")
+                base_source = str(base_checkpoint) if base_checkpoint else "base"
+                _WHISPER_MODELS["base"] = whisper.load_model(base_source, device="cpu")
 
     model = _WHISPER_MODELS[chosen_model]
     

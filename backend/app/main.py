@@ -5,11 +5,15 @@ import uuid
 import re
 import asyncio
 import json
+import logging
+import traceback
 import subprocess
 import urllib.parse
 import base64
 import httpx
 import time
+import threading
+from datetime import datetime
 from pathlib import Path
 from typing import List, Optional
 from pydantic import BaseModel
@@ -19,7 +23,10 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, HTMLResponse
 from fastapi.staticfiles import StaticFiles
 
-from .config import STORAGE_DIR, UPLOADS_DIR, AUDIO_CACHE_DIR, EXPORTS_DIR, FFMPEG_PATH, FFPROBE_PATH, SUBPROCESS_FLAGS
+from .config import (
+    BASE_DIR, STORAGE_DIR, UPLOADS_DIR, AUDIO_CACHE_DIR, EXPORTS_DIR,
+    FFMPEG_PATH, FFPROBE_PATH, SUBPROCESS_FLAGS, APP_LOG_PATH
+)
 from .models.subtitle import (
     SubtitleItem,
     SubtitleProject,
@@ -82,6 +89,32 @@ app = FastAPI(
     version="1.0.0"
 )
 
+# Persistent error log for the --windowed desktop .exe (stdout is not visible there).
+logger = logging.getLogger("mk_subtitle")
+if not logger.handlers:
+    try:
+        from logging.handlers import RotatingFileHandler
+        _log_handler = RotatingFileHandler(
+            APP_LOG_PATH, maxBytes=2 * 1024 * 1024, backupCount=3, encoding="utf-8"
+        )
+        _log_handler.setFormatter(logging.Formatter(
+            "%(asctime)s | %(levelname)s | %(name)s | %(message)s"
+        ))
+        logger.addHandler(_log_handler)
+        logger.setLevel(logging.INFO)
+        logger.propagate = False
+    except Exception:
+        pass
+
+
+def log_backend_error(context: str, exc: Exception):
+    """Logs full tracebacks so user-reported errors can be diagnosed from storage/logs/app.log."""
+    try:
+        logger.error("%s: %s\n%s", context, exc, traceback.format_exc())
+    except Exception:
+        pass
+    print(f"{context}: {exc}")
+
 # Enable CORS for frontend development
 app.add_middleware(
     CORSMiddleware,
@@ -90,6 +123,15 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+
+@app.middleware("http")
+async def disable_html_cache_middleware(request, call_next):
+    response = await call_next(request)
+    if request.url.path in ("/", "/index.html"):
+        response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0"
+        response.headers["Pragma"] = "no-cache"
+    return response
 
 @app.get("/api/status")
 async def get_system_status():
@@ -537,7 +579,7 @@ async def transcribe_audio(req: STTRequest):
             "detected_language": detected_lang
         }
     except Exception as e:
-        print(f"Whisper transcription error: {e}")
+        log_backend_error("Whisper transcription error", e)
         raise HTTPException(status_code=500, detail=str(e))
 
 # ==================== Video Hardsub OCR Extractor ====================
@@ -683,6 +725,7 @@ async def tts_single_item(req: TTSGenerateItemRequest):
         )
         return res
     except Exception as e:
+        log_backend_error("Single TTS error", e)
         raise HTTPException(status_code=500, detail=f"TTS error: {str(e)}")
 
 @app.post("/api/tts/generate-batch")
@@ -702,6 +745,7 @@ async def tts_batch(req: TTSBatchRequest):
         )
         return {"items": updated_items}
     except Exception as e:
+        log_backend_error("Batch TTS error", e)
         raise HTTPException(status_code=500, detail=f"Batch TTS error: {str(e)}")
 
 @app.post("/api/tts/auto-speed-fit")
@@ -1395,6 +1439,263 @@ async def probe_video_endpoint(filename: str):
         }
     except Exception as e:
         raise HTTPException(status_code=404, detail=f"Video probe failed: {str(e)}")
+
+# ==================== System App Update & Rebuild ====================
+
+_APP_UPDATE_LOCK = threading.Lock()
+_APP_UPDATE_STATE = {
+    "status": "idle",  # idle | building | success | error | detached
+    "progress": 0,
+    "step": "",
+    "message": "",
+    "logs": [],
+    "started_at": None,
+    "finished_at": None
+}
+
+
+def _resolve_project_root() -> Optional[Path]:
+    """Finds the source root containing build_desktop_exe.bat & desktop_app.py without duplicating build logic."""
+    candidates = []
+    env_root = os.environ.get("MK_PROJECT_ROOT")
+    if env_root:
+        candidates.append(Path(env_root))
+    try:
+        candidates.append(Path(__file__).resolve().parent.parent.parent)
+    except Exception:
+        pass
+    candidates.extend([
+        BASE_DIR,
+        BASE_DIR.parent,
+        BASE_DIR.parent.parent,
+        Path.cwd(),
+        Path.cwd().parent,
+        Path.cwd().parent.parent,
+    ])
+    seen = set()
+    for cand in candidates:
+        try:
+            resolved = cand.resolve()
+        except Exception:
+            continue
+        if resolved in seen:
+            continue
+        seen.add(resolved)
+        if (resolved / "build_desktop_exe.bat").exists() and (resolved / "desktop_app.py").exists():
+            return resolved
+    return None
+
+
+def _clean_pyinstaller_env() -> dict:
+    """Strips PyInstaller bootloader env vars so build_desktop_exe.bat uses the project's Python cleanly."""
+    env = os.environ.copy()
+    for key in ("_MEIPASS2", "PYTHONHOME", "PYTHONPATH", "PYTHONEXECUTABLE"):
+        env.pop(key, None)
+    meipass = getattr(sys, "_MEIPASS", None)
+    if meipass and "PATH" in env:
+        meipass_norm = os.path.normcase(os.path.abspath(meipass))
+        parts = [
+            p for p in env["PATH"].split(os.pathsep)
+            if p and os.path.normcase(os.path.abspath(p)) != meipass_norm
+        ]
+        env["PATH"] = os.pathsep.join(parts)
+    env["PYTHONUNBUFFERED"] = "1"
+    env["NO_COLOR"] = "1"
+    env["FORCE_COLOR"] = "0"
+    return env
+
+
+_ANSI_ESCAPE_RE = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
+
+
+class AppUpdateRequest(BaseModel):
+    auto_relaunch: bool = True
+
+
+def _run_app_update_worker(project_root: Path, bat_path: Path):
+    """Runs build_desktop_exe.bat --nopause in background and captures live logs."""
+    try:
+        proc = subprocess.Popen(
+            ["cmd.exe", "/c", "call", str(bat_path), "--nopause"],
+            cwd=str(project_root),
+            env=_clean_pyinstaller_env(),
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            creationflags=SUBPROCESS_FLAGS
+        )
+
+        if proc.stdout:
+            for raw_line in proc.stdout:
+                line = _ANSI_ESCAPE_RE.sub("", raw_line).rstrip()
+                if not line:
+                    continue
+                with _APP_UPDATE_LOCK:
+                    logs = _APP_UPDATE_STATE["logs"]
+                    logs.append(line)
+                    if len(logs) > 120:
+                        _APP_UPDATE_STATE["logs"] = logs[-120:]
+                    if "[1/3]" in line:
+                        _APP_UPDATE_STATE["progress"] = 20
+                        _APP_UPDATE_STATE["step"] = "Building frontend assets (npm run build)..."
+                    elif "[2/3]" in line:
+                        _APP_UPDATE_STATE["progress"] = 55
+                        _APP_UPDATE_STATE["step"] = "Packaging desktop executable (PyInstaller)..."
+                    elif "[3/3]" in line:
+                        _APP_UPDATE_STATE["progress"] = 88
+                        _APP_UPDATE_STATE["step"] = "Bundling FFmpeg & AI models..."
+                    elif "BUILD SUCCESSFUL" in line:
+                        _APP_UPDATE_STATE["progress"] = 100
+                        _APP_UPDATE_STATE["step"] = "Finalizing build..."
+
+        returncode = proc.wait()
+        with _APP_UPDATE_LOCK:
+            _APP_UPDATE_STATE["finished_at"] = datetime.now().isoformat(timespec="seconds")
+            if returncode == 0:
+                _APP_UPDATE_STATE["status"] = "success"
+                _APP_UPDATE_STATE["progress"] = 100
+                _APP_UPDATE_STATE["step"] = "Completed"
+                _APP_UPDATE_STATE["message"] = "Desktop app & frontend rebuilt successfully!"
+            else:
+                _APP_UPDATE_STATE["status"] = "error"
+                _APP_UPDATE_STATE["step"] = "Failed"
+                last_lines = _APP_UPDATE_STATE["logs"][-3:]
+                err_hint = next((l for l in reversed(last_lines) if "error" in l.lower() or "no module" in l.lower()), last_lines[-1] if last_lines else "")
+                _APP_UPDATE_STATE["message"] = f"Build exited with code {returncode}.{(' ' + err_hint) if err_hint else ''}"
+    except Exception as exc:
+        with _APP_UPDATE_LOCK:
+            _APP_UPDATE_STATE["finished_at"] = datetime.now().isoformat(timespec="seconds")
+            _APP_UPDATE_STATE["status"] = "error"
+            _APP_UPDATE_STATE["step"] = "Failed"
+            _APP_UPDATE_STATE["message"] = f"Update failed: {str(exc)}"
+
+
+@app.get("/api/system/update-app/status")
+async def get_app_update_status_endpoint():
+    project_root = _resolve_project_root()
+    exe_path = (project_root / "dist" / "MK-Subtitle-Studio" / "MK-Subtitle-Studio.exe") if project_root else None
+    exe_exists = bool(exe_path and exe_path.exists())
+    exe_updated_at = None
+    if exe_exists:
+        try:
+            exe_updated_at = datetime.fromtimestamp(exe_path.stat().st_mtime).strftime("%Y-%m-%d %H:%M:%S")
+        except Exception:
+            pass
+    with _APP_UPDATE_LOCK:
+        state_copy = {
+            **_APP_UPDATE_STATE,
+            "logs": list(_APP_UPDATE_STATE["logs"])
+        }
+    return {
+        **state_copy,
+        "can_update": project_root is not None,
+        "is_frozen": bool(getattr(sys, "frozen", False)),
+        "project_root": str(project_root) if project_root else None,
+        "exe_exists": exe_exists,
+        "exe_path": str(exe_path) if exe_path else None,
+        "exe_updated_at": exe_updated_at
+    }
+
+
+@app.post("/api/system/update-app")
+async def trigger_app_update_endpoint(req: AppUpdateRequest = Body(default=AppUpdateRequest())):
+    """Triggers build_desktop_exe.bat to rebuild frontend & standalone executable."""
+    if sys.platform != "win32":
+        raise HTTPException(status_code=400, detail="build_desktop_exe.bat is supported on Windows only.")
+
+    project_root = _resolve_project_root()
+    if not project_root:
+        raise HTTPException(
+            status_code=404,
+            detail="Project source folder with build_desktop_exe.bat was not found."
+        )
+
+    bat_path = project_root / "build_desktop_exe.bat"
+    exe_path = project_root / "dist" / "MK-Subtitle-Studio" / "MK-Subtitle-Studio.exe"
+
+    with _APP_UPDATE_LOCK:
+        if _APP_UPDATE_STATE["status"] == "building":
+            return {
+                "status": "already_running",
+                "mode": "in_process",
+                "message": "An app update build is already in progress."
+            }
+
+        if getattr(sys, "frozen", False):
+            # Running inside MK-Subtitle-Studio.exe: desktop_app.py --build must terminate the .exe to overwrite files.
+            # Launch an independent detached build console that runs build_desktop_exe.bat --nopause and relaunches.
+            success_step = (
+                f'if exist "{exe_path}" start "" "{exe_path}"'
+                if req.auto_relaunch
+                else 'echo Update complete! & timeout /t 3 >nul'
+            )
+            full_cmd = (
+                f'title MK Subtitle Studio - Updating App '
+                f'& cd /d "{project_root}" '
+                f'& call "{bat_path}" --nopause '
+                f'&& ({success_step}) '
+                f'|| (echo. & echo [ERROR] App update failed. Press any key to close. & pause)'
+            )
+            create_new_console = getattr(subprocess, "CREATE_NEW_CONSOLE", 0x00000010)
+            create_new_group = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0x00000200)
+            breakaway_flag = 0x01000000
+            clean_env = _clean_pyinstaller_env()
+
+            try:
+                subprocess.Popen(
+                    ["cmd.exe", "/c", full_cmd],
+                    cwd=str(project_root),
+                    env=clean_env,
+                    creationflags=create_new_console | create_new_group | breakaway_flag,
+                    close_fds=True
+                )
+            except OSError:
+                subprocess.Popen(
+                    ["cmd.exe", "/c", full_cmd],
+                    cwd=str(project_root),
+                    env=clean_env,
+                    creationflags=create_new_console | create_new_group,
+                    close_fds=True
+                )
+
+            _APP_UPDATE_STATE.update({
+                "status": "detached",
+                "progress": 15,
+                "step": "Updating in external build window...",
+                "message": "Rebuild started! This window will close momentarily and relaunch automatically.",
+                "logs": [],
+                "started_at": datetime.now().isoformat(timespec="seconds"),
+                "finished_at": None
+            })
+            return {
+                "status": "started",
+                "mode": "detached_rebuild",
+                "auto_relaunch": req.auto_relaunch,
+                "message": _APP_UPDATE_STATE["message"]
+            }
+
+        # Running from source (dev mode): run build_desktop_exe.bat in background and stream logs to UI
+        _APP_UPDATE_STATE.update({
+            "status": "building",
+            "progress": 5,
+            "step": "Starting build_desktop_exe.bat...",
+            "message": "Rebuilding frontend & desktop executable...",
+            "logs": [],
+            "started_at": datetime.now().isoformat(timespec="seconds"),
+            "finished_at": None
+        })
+
+    worker = threading.Thread(target=_run_app_update_worker, args=(project_root, bat_path), daemon=True)
+    worker.start()
+
+    return {
+        "status": "started",
+        "mode": "in_process",
+        "auto_relaunch": req.auto_relaunch,
+        "message": "Rebuild started in background."
+    }
 
 # Mount frontend build static directory if present
 if getattr(sys, 'frozen', False):

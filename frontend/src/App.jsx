@@ -1075,6 +1075,7 @@ export default function App() {
       translated_text: item.translated_text || null,
       gender: item.gender || 'Female',
       audio_status: item.audio_status || 'idle',
+      audio_error: item.audio_error || null,
       speed: typeof item.speed === 'number' ? item.speed : 1.0,
       speaker: item.speaker || 'Narrator'
     }));
@@ -1118,7 +1119,11 @@ export default function App() {
       });
       const hasAnyReady = resultItems.some((it) => it.audio_url || it.audio_status === 'ready');
       if (hasSpeakable && !hasAnyReady) {
-        throw new Error('Audio generation failed for all subtitle lines. Please check your internet connection or switch TTS engine.');
+        const firstError = resultItems.find((it) => it.audio_status === 'error' && it.audio_error)?.audio_error;
+        throw new Error(
+          `Audio generation failed for all subtitle lines. Please check your internet connection or switch TTS engine.` +
+          (firstError ? ` (${firstError})` : '')
+        );
       }
     }
 
@@ -1225,7 +1230,7 @@ export default function App() {
                 language: null,
                 auto_translate_to_khmer: true
               })
-            }, 120000); // 120s timeout for Whisper STT
+            }, 1800000); // 30 min timeout: long movies can take many minutes to transcribe
 
             if (!sttRes.ok) {
               const errData = await sttRes.json().catch(() => ({}));
@@ -1259,7 +1264,7 @@ export default function App() {
                 target_lang: 'km',
                 dub_fit: true
               })
-            }, 90000);
+            }, 600000); // 10 min timeout for large translation batches
 
             if (!transRes.ok) {
               const errData = await transRes.json().catch(() => ({}));

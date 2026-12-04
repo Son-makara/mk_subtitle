@@ -457,6 +457,38 @@ try {
     Write-Warn "Diagnostic note: $_"
 }
 
+# Create Desktop Shortcut
+try {
+    $desktopDir = [Environment]::GetFolderPath("Desktop")
+    if ($desktopDir -and (Test-Path $desktopDir)) {
+        $shortcutPath = Join-Path $desktopDir "MK Subtitle Studio.lnk"
+        $distExe = Join-Path $ScriptDir "dist\MK-Subtitle-Studio\MK-Subtitle-Studio.exe"
+        $iconFile = Join-Path $ScriptDir "assets\logo.ico"
+        $wsh = New-Object -ComObject WScript.Shell
+        $sc = $wsh.CreateShortcut($shortcutPath)
+        if (Test-Path $distExe) {
+            $sc.TargetPath = $distExe
+            $sc.WorkingDirectory = Split-Path -Parent $distExe
+            $sc.IconLocation = "$distExe,0"
+        } else {
+            $venvPythonW = Join-Path $ScriptDir "venv\Scripts\pythonw.exe"
+            if (Test-Path $venvPythonW) {
+                $sc.TargetPath = $venvPythonW
+                $sc.Arguments = "`"$(Join-Path $ScriptDir 'desktop_app.py')`""
+            } else {
+                $sc.TargetPath = Join-Path $ScriptDir "run.bat"
+            }
+            $sc.WorkingDirectory = $ScriptDir
+            if (Test-Path $iconFile) { $sc.IconLocation = "$iconFile,0" }
+        }
+        $sc.Description = "MK Movie - Subtitle & Dubbing Studio"
+        $sc.Save()
+        Write-Success "Desktop shortcut created: $shortcutPath"
+    }
+} catch {
+    Write-Warn "Could not create Desktop shortcut automatically: $_"
+}
+
 # -------------------------------------------------------------------------
 # FINISHED!
 # -------------------------------------------------------------------------

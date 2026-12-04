@@ -19,7 +19,8 @@ class SubtitleItem(BaseModel):
     audio_end: Optional[float] = Field(None, description="Audio end time on timeline")
     base_audio_duration: Optional[float] = Field(None, description="Base audio duration before speed adjust")
     is_duration_exceeded: Optional[bool] = Field(False, description="Whether audio exceeds subtitle interval")
-    audio_engine: Optional[str] = Field(None, description="TTS engine used: 'edge-tts' or 'mms-offline'")
+    audio_engine: Optional[str] = Field(None, description="TTS engine used: 'edge-tts', 'google-tts', or 'mms-offline'")
+    audio_error: Optional[str] = Field(None, description="Detailed reason when audio generation fails")
 
     class Config:
         extra = "ignore"

@@ -21,8 +21,10 @@ STORAGE_DIR = BASE_DIR / "storage"
 UPLOADS_DIR = STORAGE_DIR / "uploads"
 AUDIO_CACHE_DIR = STORAGE_DIR / "audio_cache"
 EXPORTS_DIR = STORAGE_DIR / "exports"
+LOG_DIR = STORAGE_DIR / "logs"
+APP_LOG_PATH = LOG_DIR / "app.log"
 
-for d in [STORAGE_DIR, UPLOADS_DIR, AUDIO_CACHE_DIR, EXPORTS_DIR]:
+for d in [STORAGE_DIR, UPLOADS_DIR, AUDIO_CACHE_DIR, EXPORTS_DIR, LOG_DIR]:
     d.mkdir(parents=True, exist_ok=True)
 
 # Locate FFmpeg

@@ -70,10 +70,18 @@ def build_standalone_exe():
     print(" Building MK Subtitle Studio Standalone Executable")
     print("=" * 60)
 
-    # Terminate any running instances of the app to prevent Windows file locking
+    # Terminate any running instances of the app (and its WebView2 child processes) to prevent Windows file locking
     if sys.platform == "win32":
         subprocess.run(["taskkill", "/f", "/im", "MK-Subtitle-Studio.exe"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        time.sleep(1.0)
+        subprocess.run(
+            [
+                "powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command",
+                "Get-CimInstance Win32_Process -Filter \"Name='msedgewebview2.exe'\" | Where-Object { $_.CommandLine -like '*MK-Subtitle-Studio*' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }"
+            ],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL
+        )
+        time.sleep(1.5)
 
     # 1. Build frontend Vite assets
     print("\n[1/3] Building frontend assets (npm run build)...")
@@ -91,13 +99,17 @@ def build_standalone_exe():
     has_temp_storage = False
 
     if os.path.exists(dist_storage):
-        try:
-            if os.path.exists(temp_storage):
-                shutil.rmtree(temp_storage, ignore_errors=True)
-            shutil.move(dist_storage, temp_storage)
-            has_temp_storage = True
-        except Exception:
-            pass
+        for attempt in range(4):
+            try:
+                if os.path.exists(temp_storage):
+                    shutil.rmtree(temp_storage, ignore_errors=True)
+                shutil.move(dist_storage, temp_storage)
+                has_temp_storage = True
+                break
+            except Exception as move_err:
+                if attempt == 3:
+                    print(f"[WARN] Could not move existing storage folder ({move_err}); continuing...")
+                time.sleep(0.8)
 
     # Ensure build directories exist to avoid Windows PyInstaller race conditions
     os.makedirs(os.path.join(root_dir, "build", "MK-Subtitle-Studio"), exist_ok=True)
@@ -118,6 +130,8 @@ def build_standalone_exe():
         "--copy-metadata", "ai-edge-litert",
         "--collect-all", "faster_whisper",
         "--collect-all", "ctranslate2",
+        "--collect-all", "edge_tts",
+        "--collect-all", "gtts",
         "--collect-all", "rapidocr_onnxruntime",
         "--collect-all", "cv2",
         "--collect-all", "tiktoken_ext",
@@ -223,6 +237,29 @@ def build_standalone_exe():
                 shutil.copy2(src_item, dst_item)
         print("AI models bundled successfully.")
 
+    # Bundle faster-whisper CTranslate2 models from the local HuggingFace cache so
+    # transcription works offline without downloading models on first run.
+    try:
+        import glob
+        hf_hub = os.environ.get("HF_HOME")
+        if hf_hub:
+            hf_hub = os.path.join(hf_hub, "hub")
+        else:
+            hf_hub = os.path.join(os.path.expanduser("~"), ".cache", "huggingface", "hub")
+        for size in ("tiny", "base", "small"):
+            repo_dir = os.path.join(hf_hub, f"models--Systran--faster-whisper-{size}")
+            if not os.path.isdir(repo_dir):
+                continue
+            snapshots = sorted(glob.glob(os.path.join(repo_dir, "snapshots", "*")))
+            for snap in reversed(snapshots):
+                if os.path.exists(os.path.join(snap, "model.bin")):
+                    dst = os.path.join(dest_models, "faster-whisper", size)
+                    shutil.copytree(snap, dst, dirs_exist_ok=True)
+                    print(f"Bundled faster-whisper '{size}' model.")
+                    break
+    except Exception as e:
+        print(f"Notice: could not bundle faster-whisper models: {e}")
+
     # Sync single root launcher executable
     built_exe = os.path.join(root_dir, "dist", "MK-Subtitle-Studio", "MK-Subtitle-Studio.exe")
 
@@ -232,10 +269,63 @@ def build_standalone_exe():
     print(f"   {os.path.join(root_dir, 'dist', 'MK-Subtitle-Studio', 'MK-Subtitle-Studio.exe')}")
     print("=" * 60)
 
+    ensure_desktop_shortcut(target_exe=built_exe, force=True)
+
+def ensure_desktop_shortcut(target_exe: str = None, force: bool = False):
+    """Creates a Windows Desktop shortcut once per machine when running/building the standalone .exe."""
+    if sys.platform != "win32":
+        return
+    exe_path = target_exe or (sys.executable if getattr(sys, "frozen", False) else None)
+    if not exe_path or not os.path.exists(exe_path):
+        return
+
+    try:
+        import subprocess
+        app_dir = os.path.dirname(os.path.abspath(exe_path))
+        storage_dir = os.path.join(app_dir, "storage")
+        os.makedirs(storage_dir, exist_ok=True)
+        marker_file = os.path.join(storage_dir, ".desktop_shortcut_created")
+        current_host = socket.gethostname()
+
+        if not force and os.path.exists(marker_file):
+            try:
+                with open(marker_file, "r", encoding="utf-8") as f:
+                    if f.read().strip() == current_host:
+                        return
+            except Exception:
+                pass
+
+        ps_cmd = (
+            "$d=[Environment]::GetFolderPath('Desktop');"
+            "if($d){"
+            "$s=(New-Object -ComObject WScript.Shell).CreateShortcut((Join-Path $d 'MK Subtitle Studio.lnk'));"
+            f"$s.TargetPath='{exe_path.replace(chr(39), chr(39)*2)}';"
+            f"$s.WorkingDirectory='{app_dir.replace(chr(39), chr(39)*2)}';"
+            f"$s.IconLocation='{exe_path.replace(chr(39), chr(39)*2)},0';"
+            "$s.Description='MK Movie - Subtitle & Dubbing Studio';"
+            "$s.Save()"
+            "}"
+        )
+        flags = getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000)
+        res = subprocess.run(
+            ["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", ps_cmd],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            creationflags=flags
+        )
+        if res.returncode == 0:
+            with open(marker_file, "w", encoding="utf-8") as f:
+                f.write(current_host)
+    except Exception:
+        pass
+
 def main():
     if "--build" in sys.argv or "-b" in sys.argv:
         build_standalone_exe()
         sys.exit(0)
+
+    if getattr(sys, "frozen", False):
+        threading.Thread(target=ensure_desktop_shortcut, daemon=True).start()
 
     host = "127.0.0.1"
     port = find_available_port(8800)
@@ -366,8 +456,8 @@ def main():
                 break
             time.sleep(0.03)
 
-        # Seamlessly navigate to the interactive app immediately
-        win.load_url(target_url)
+        # Seamlessly navigate to the interactive app immediately (cache-busted so rebuilds always load fresh UI)
+        win.load_url(f"{target_url}/?v={int(time.time())}")
 
     # 3. Persistent user profile directory to preserve tools config, localStorage and browser cache
     app_data_root = os.path.dirname(sys.executable) if getattr(sys, "frozen", False) else BASE_PATH

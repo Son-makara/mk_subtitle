@@ -45,7 +45,7 @@
 3. ពិនិត្យលើ PC ថ្មីអោយប្រាកដថា៖
    - មាន folder `tools\ffmpeg.exe` និង `tools\ffprobe.exe` នៅខាងក្នុង `dist\MK-Subtitle-Studio\tools\`។
    - PC ថ្មីមាន **Khmer Fonts** និង **Microsoft Edge WebView2** (Windows 11 មានស្រាប់; បើ Windows 10 ខ្វះ សូម Install ពី [Microsoft WebView2](https://developer.microsoft.com/en-us/microsoft-edge/webview2/))។
-4. Double-click លើ **`MK-Subtitle-Studio.exe`** ដើម្បីប្រើប្រាស់ភ្លាមៗ!
+4. Double-click លើ **`MK-Subtitle-Studio.exe`** ដើម្បីប្រើប្រាស់ភ្លាមៗ! *(ពេលបើកលើកដំបូងនៅលើ PC ថ្មី វានឹងបង្កើត Shortcut `MK Subtitle Studio` លើ Desktop ដោយស្វ័យប្រវត្តិ)*។
 
 > [!NOTE]
 > **បើបើកកម្មវិធីហើយគាំង ឬចេញអេក្រង់ស (Blank Screen)៖**  
@@ -95,7 +95,7 @@
    - ⚡ **GPU Auto-Detection (CUDA)**: Automatically checks for an NVIDIA graphics card and installs CUDA 12.4 PyTorch acceleration (or keeps standard CPU/AMD AMF support).
    - 🎨 **Frontend UI**: Automatically installs packages (`npm install`) and builds the production React 19 / Vite interface (`frontend/dist`).
    - 🤖 **AI Models**: Verifies the bundled UVR vocal separation model (`models/UVR-MDX-NET-Voc_FT.fp16acc.tflite`) and pre-caches the `faster-whisper` `base` speech model.
-   - 🚀 **1-Click Launch**: Runs a backend import diagnostic and offers to launch the studio immediately!
+   - 🚀 **1-Click Launch & Desktop Shortcut**: Runs a backend import diagnostic, automatically creates a **`MK Subtitle Studio`** shortcut on your Windows Desktop, and offers to launch immediately!
 
 4. **Optional Extra Packages (Only If Needed)**:
    `setup.bat` already installs all core studio dependencies from [`requirements.txt`](requirements.txt) (including `faster-whisper`, `rapidocr-onnxruntime`, `opencv-python`, `edge-tts`, `ai-edge-litert`, and `librosa` for UVR AI vocal separation). You only need these optional extras if you use offline HuggingFace models or build `.exe` packages:
@@ -126,7 +126,7 @@ Best if you want to move the app to another **Windows 10/11** PC quickly without
    - `dist\MK-Subtitle-Studio\tools\ffmpeg.exe` and `ffprobe.exe` are inside the `tools\` subfolder.
    - **Khmer fonts** (e.g. `Kantumruy Pro`, `Khmer OS Siemreap`) are installed on Windows.
    - **Microsoft Edge WebView2 Runtime** is installed (built into Windows 11; if missing on Windows 10, install from [Microsoft WebView2](https://developer.microsoft.com/en-us/microsoft-edge/webview2/)).
-4. Double-click **`MK-Subtitle-Studio.exe`** inside that folder.
+4. Double-click **`MK-Subtitle-Studio.exe`** inside that folder *(on first launch on a new PC, it automatically creates a **`MK Subtitle Studio`** shortcut on your Desktop)*.
 
 ### Option B — Full GitHub Setup on a New PC (Recommended for Updates & GPU Tuning)
 Best if the new PC has its own NVIDIA/AMD GPU or you want `git pull` updates:
@@ -253,19 +253,6 @@ $env:MK_DEBUG="True"
 
 ---
 
-## 🌟 Studio Core Architecture & Workflow Flowchart
-
-```mermaid
-graph TD
-    A["1. Multi-Video Queue\n(MP4, MKV, MOV Batch)"] --> B["2. AI Whisper STT\n(faster-whisper / Silero VAD)"]
-    B --> C["3. F0 Vocal Pitch Classification\n(Male vs Female vs Personas)"]
-    C --> D["4. AI Khmer Translation\n(Google Free / Gemini Flash API)"]
-    D --> E["5. AI Dub-Fit & Speed-Stretch\n(Lip-Sync & Timing Optimization)"]
-    E --> F["6. Microsoft Edge-TTS Dubbing\n(Piseth, Sreymom, Elder, Child, Villain)"]
-    F --> G["7. Interactive Timeline Studio\n(Waveforms, Ripple Align, Range STT)"]
-    G --> H["8. CapCut-Style Studio Effects\n(Delogo Blur, Watermark, Badges, Mirror)"]
-    H --> I["9. High-Speed Video Rendering\n(AMD AMF GPU / NVENC / CPU)"]
-```
 
 ---
 
@@ -335,47 +322,7 @@ Integrated directly beneath the video player with persistent auto-saving (`/api/
 
 ---
 
-## 📁 Project Directory Structure
 
-```text
-mk_subtitle/
-├── setup.bat                     # ⚡ 1-Click All-in-One Automated Setup (Windows)
-├── setup.ps1                     # Complete PowerShell setup engine
-├── run.bat                       # Quick desktop launcher (venv & .exe aware)
-├── build_desktop_exe.bat         # PyInstaller standalone Windows .exe builder
-├── desktop_app.py                # Native PyWebView desktop launcher & --build script
-├── requirements.txt              # Backend Python dependencies
-├── test_suite.py                 # Automated smoke test for parser, translation, TTS & render
-├── backend/
-│   ├── requirements.txt          # Core backend requirements copy
-│   └── app/
-│       ├── main.py               # FastAPI application & REST endpoints
-│       ├── config.py             # System paths, storage & FFmpeg discovery
-│       ├── models/               # Pydantic schemas (subtitles, requests)
-│       └── services/
-│           ├── whisper_stt.py    # OpenAI Whisper & faster-whisper with range STT
-│           ├── video_ocr.py      # Offline RapidOCR hardsub frame extractor
-│           ├── translator.py     # Gemini, Google Translate & offline NLLB services
-│           ├── tts_engine.py     # Edge-TTS multi-voice synthesis & pitch shifting
-│           ├── audio_mixer.py    # BGM auto-ducking & vocal mixing
-│           ├── vocal_separator.py# UVR TFLite vocal & BGM isolation (+ FFmpeg fallback)
-│           ├── subtitle_parser.py# SRT / VTT / ASS parsing & overlap auto-fix
-│           ├── image_generator.py# AI cover generation & Khmer title suggestions
-│           └── ffmpeg_runner.py  # Hard-sub burning, delogo blur, AMF/NVENC GPU encoder
-├── frontend/
-│   ├── src/
-│   │   ├── components/           # UI components (Timeline, Queue, ExportModal, OCR, Mixer, etc.)
-│   │   ├── utils/                # Time formatting, audio aligner, downloader & theme helpers
-│   │   ├── App.jsx               # Main React Studio layout & state
-│   │   └── main.jsx              # React DOM entry
-│   ├── dist/                     # Compiled production UI bundle (created by npm run build)
-│   └── package.json              # Vite & React dependencies
-├── storage/                      # Local settings.json, audio cache, uploads & rendered exports
-├── assets/                       # Branding logos & app icons
-├── tools/                        # FFmpeg & FFprobe binaries (created by setup.bat)
-├── models/                       # UVR TFLite model & Whisper asset files
-└── README.md                     # Documentation
-```
 
 ---
 

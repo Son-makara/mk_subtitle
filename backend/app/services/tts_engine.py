@@ -211,6 +211,47 @@ def time_stretch_audio(input_file: str, output_file: str, tempo_ratio: float) ->
         print(f"Error time-stretching audio: {e}")
         return False
 
+# ==================== Google Translate TTS Fallback (online, no API key) ====================
+
+def _gtts_language_code(voice: Optional[str]) -> str:
+    """Maps an Edge-TTS voice name to a Google-TTS language code."""
+    try:
+        from gtts.lang import tts_langs
+        supported = tts_langs()
+    except Exception:
+        supported = {"km": 1, "en": 1, "zh-CN": 1, "vi": 1, "th": 1, "ja": 1, "ko": 1, "fr": 1, "es": 1}
+
+    parts = (voice or "km-KH").split("-")
+    full_code = "-".join(parts[:2]) if len(parts) >= 2 else parts[0]
+    primary_code = parts[0]
+
+    if full_code in supported:
+        return full_code
+    if primary_code in supported:
+        return primary_code
+    return "km"
+
+
+def generate_speech_gtts_sync(text: str, output_path: str, voice: Optional[str] = None) -> bool:
+    """
+    Emergency fallback when Edge-TTS is disconnected/rate-limited.
+    Uses Google Translate's public TTS endpoint (gTTS), which supports Khmer and most languages.
+    """
+    try:
+        from gtts import gTTS
+        lang = _gtts_language_code(voice)
+        gTTS(text=text, lang=lang, slow=False).save(output_path)
+        return os.path.exists(output_path) and os.path.getsize(output_path) > 512
+    except Exception as exc:
+        print(f"Notice: Google-TTS fallback failed ({type(exc).__name__}: {exc})")
+        try:
+            if os.path.exists(output_path):
+                os.remove(output_path)
+        except Exception:
+            pass
+        return False
+
+
 # ==================== Meta MMS-TTS Khmer 100% Offline Engine ====================
 
 _MMS_KHM_MODEL = None
@@ -327,6 +368,7 @@ async def generate_speech_for_text(
             voice = prof["voice"]
 
     generated_offline = False
+    active_engine = "edge-tts"
 
     # 1. If explicit MMS offline engine requested, run Meta MMS Khmer only if locally cached
     if engine in ["mms-offline", "offline", "mms"]:
@@ -335,6 +377,7 @@ async def generate_speech_for_text(
         loop = asyncio.get_event_loop()
         await loop.run_in_executor(None, generate_speech_mms_khmer_sync, clean_text, str(raw_path), gender)
         generated_offline = True
+        active_engine = "mms-offline"
     else:
         # 2. Online Edge-TTS with Auto-Retry & Resilient Connection Handling
         edge_ok = False
@@ -373,22 +416,41 @@ async def generate_speech_for_text(
                 delay = min(0.6 * (1.5 ** attempt) + random.uniform(0.1, 0.4), 4.0)
                 await asyncio.sleep(delay)
 
-        # 3. If Edge-TTS was forcibly disconnected (WinError 10054 / network drop) and Khmer offline model is available, fallback gracefully
+        # 3. Edge-TTS disconnected / rate-limited: try Google Translate TTS (different provider), then local MMS.
+        active_engine = "edge-tts"
         if not edge_ok:
-            if "km-KH" in (voice or "") and is_mms_khmer_available():
-                print(f"Notice: Edge-TTS connection closed ({last_error}), switching to local Meta MMS-TTS Khmer offline engine...")
-                try:
-                    loop = asyncio.get_event_loop()
-                    await loop.run_in_executor(None, generate_speech_mms_khmer_sync, clean_text, str(raw_path), gender)
-                    generated_offline = True
+            print(f"Notice: Edge-TTS failed ({last_error}), trying Google Translate TTS fallback...")
+            try:
+                loop = asyncio.get_event_loop()
+                gtts_ok = await loop.run_in_executor(
+                    None, generate_speech_gtts_sync, clean_text, str(raw_path), voice
+                )
+                if gtts_ok:
                     edge_ok = True
-                except Exception as mms_err:
-                    _cleanup_file(raw_path)
-                    print(f"Offline MMS fallback error: {mms_err}")
+                    active_engine = "google-tts"
+                    generated_offline = False
+            except Exception as gtts_err:
+                _cleanup_file(raw_path)
+                print(f"Google-TTS fallback error: {gtts_err}")
+
+        if not edge_ok and "km-KH" in (voice or "") and is_mms_khmer_available():
+            print(f"Notice: Switching to local Meta MMS-TTS Khmer offline engine...")
+            try:
+                loop = asyncio.get_event_loop()
+                await loop.run_in_executor(None, generate_speech_mms_khmer_sync, clean_text, str(raw_path), gender)
+                generated_offline = True
+                active_engine = "mms-offline"
+                edge_ok = True
+            except Exception as mms_err:
+                _cleanup_file(raw_path)
+                print(f"Offline MMS fallback error: {mms_err}")
 
         if not edge_ok:
             _cleanup_file(raw_path)
-            raise RuntimeError(f"Edge-TTS Online voice failed ({last_error}). Please check your internet connection.")
+            raise RuntimeError(
+                f"All TTS providers failed. Edge-TTS: {last_error}. "
+                "Please check your internet connection or switch TTS engine."
+            )
 
     duration = get_audio_duration(str(raw_path))
     final_filename = raw_filename
@@ -426,7 +488,8 @@ async def generate_speech_for_text(
         "audio_url": f"/api/audio/{final_filename}",
         "duration": round(duration, 3),
         "is_duration_exceeded": is_exceeded,
-        "speed": effective_speed
+        "speed": effective_speed,
+        "engine": active_engine
     }
 
 async def generate_batch_tts(
@@ -549,10 +612,14 @@ async def generate_batch_tts(
                     item.is_duration_exceeded = res["is_duration_exceeded"]
                     item.speed = res.get("speed", 1.0)
                     item.audio_status = "ready"
-                    item.audio_engine = "mms-offline" if engine in ["mms-offline", "offline", "mms"] else "edge-tts"
+                    item.audio_engine = res.get("engine") or (
+                        "mms-offline" if engine in ["mms-offline", "offline", "mms"] else "edge-tts"
+                    )
+                    item.audio_error = None
                 except Exception as e:
                     print(f"Error generating TTS for item #{item.index}: {e}")
                     item.audio_status = "error"
+                    item.audio_error = str(e)
                 return item
 
         tasks = [process_item(it.model_copy()) for it in items]

@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   Palette,
   Sliders,
@@ -55,6 +55,12 @@ export default function SettingsModal({
   const [clientSecretInput, setClientSecretInput] = useState('');
   const [isConnectingGoogle, setIsConnectingGoogle] = useState(false);
   const [googleAuthNotice, setGoogleAuthNotice] = useState(null);
+
+  // App Update & Desktop Rebuild States
+  const [appUpdateInfo, setAppUpdateInfo] = useState(null);
+  const [autoRelaunchApp, setAutoRelaunchApp] = useState(true);
+  const [isStartingUpdate, setIsStartingUpdate] = useState(false);
+  const updateLogsRef = useRef(null);
 
   const fetchGoogleAuthStatus = async () => {
     try {
@@ -168,9 +174,61 @@ export default function SettingsModal({
     if (isOpen) {
       fetchGeminiStatus();
       fetchGoogleAuthStatus();
+      fetchAppUpdateStatus();
       setVerifyStatus(null);
     }
   }, [isOpen]);
+
+  // Poll build progress while rebuilding in source/dev mode
+  useEffect(() => {
+    if (!isOpen || appUpdateInfo?.status !== 'building') return;
+    const timer = setInterval(fetchAppUpdateStatus, 1200);
+    return () => clearInterval(timer);
+  }, [isOpen, appUpdateInfo?.status]);
+
+  // Keep latest build/error log lines visible
+  useEffect(() => {
+    if (updateLogsRef.current) {
+      updateLogsRef.current.scrollTop = updateLogsRef.current.scrollHeight;
+    }
+  }, [appUpdateInfo?.logs]);
+
+  const fetchAppUpdateStatus = async () => {
+    try {
+      const res = await fetch('/api/system/update-app/status');
+      if (res.ok) {
+        const data = await res.json();
+        setAppUpdateInfo(data);
+      }
+    } catch (e) {
+      // Backend busy or restarting during detached exe rebuild
+    }
+  };
+
+  const handleUpdateApp = async () => {
+    if (isStartingUpdate || appUpdateInfo?.status === 'building') return;
+    setIsStartingUpdate(true);
+    try {
+      const res = await fetch('/api/system/update-app', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ auto_relaunch: autoRelaunchApp })
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        throw new Error(data.detail || 'Failed to start app update');
+      }
+      await fetchAppUpdateStatus();
+    } catch (err) {
+      setAppUpdateInfo((prev) => ({
+        ...(prev || {}),
+        status: 'error',
+        message: err.message || 'Could not trigger build_desktop_exe.bat'
+      }));
+    } finally {
+      setIsStartingUpdate(false);
+    }
+  };
 
   const fetchGeminiStatus = async () => {
     try {
@@ -276,6 +334,9 @@ export default function SettingsModal({
         style={{
           maxWidth: '640px',
           width: '95vw',
+          maxHeight: '88vh',
+          display: 'flex',
+          flexDirection: 'column',
           padding: '20px 24px',
           border: '1px solid var(--border-color)',
           backgroundColor: 'var(--bg-panel)',
@@ -385,7 +446,8 @@ export default function SettingsModal({
           })}
         </div>
 
-        {/* 3. Tab Contents */}
+        {/* 3. Tab Contents (scrollable so nothing clips on smaller screens) */}
+        <div style={{ flex: 1, minHeight: 0, overflowY: 'auto', paddingRight: '2px' }}>
 
         {/* --- TAB: THEME --- */}
         {activeTab === 'theme' && (
@@ -1118,9 +1180,160 @@ export default function SettingsModal({
             </div>
           </div>
         )}
+        </div>
 
-        {/* 4. Footer */}
-        <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: '18px', paddingTop: '12px', borderTop: '1px solid var(--border-color)' }}>
+        {/* Live App Update Status / Logs (shown above footer whenever an update runs or completes) */}
+        {appUpdateInfo && appUpdateInfo.status !== 'idle' && (
+          <div
+            style={{
+              marginTop: '14px',
+              padding: '8px 10px',
+              borderRadius: '6px',
+              fontSize: '11px',
+              backgroundColor:
+                appUpdateInfo.status === 'success'
+                  ? 'rgba(16, 185, 129, 0.12)'
+                  : appUpdateInfo.status === 'error'
+                  ? 'rgba(239, 68, 68, 0.12)'
+                  : 'rgba(245, 158, 11, 0.12)',
+              border:
+                appUpdateInfo.status === 'success'
+                  ? '1px solid rgba(16, 185, 129, 0.35)'
+                  : appUpdateInfo.status === 'error'
+                  ? '1px solid rgba(239, 68, 68, 0.35)'
+                  : '1px solid rgba(245, 158, 11, 0.35)',
+              color:
+                appUpdateInfo.status === 'success'
+                  ? '#34d399'
+                  : appUpdateInfo.status === 'error'
+                  ? '#f87171'
+                  : '#fbbf24'
+            }}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px' }}>
+              <span>{appUpdateInfo.step || appUpdateInfo.message}</span>
+              {appUpdateInfo.status === 'building' && (
+                <span style={{ fontWeight: 700 }}>{appUpdateInfo.progress || 0}%</span>
+              )}
+              {appUpdateInfo.status === 'success' && (
+                <button
+                  type="button"
+                  onClick={() => window.location.reload()}
+                  className="btn-secondary"
+                  style={{ padding: '3px 8px', fontSize: '10px', color: '#34d399' }}
+                >
+                  Reload UI
+                </button>
+              )}
+            </div>
+
+            {appUpdateInfo.status === 'building' && (
+              <div style={{ marginTop: '6px', height: '4px', borderRadius: '999px', backgroundColor: 'rgba(0,0,0,0.35)', overflow: 'hidden' }}>
+                <div
+                  style={{
+                    width: `${appUpdateInfo.progress || 10}%`,
+                    height: '100%',
+                    backgroundColor: '#fbbf24',
+                    transition: 'width 0.3s ease'
+                  }}
+                />
+              </div>
+            )}
+
+            {appUpdateInfo.message && appUpdateInfo.step && appUpdateInfo.message !== appUpdateInfo.step && (
+              <div style={{ marginTop: '4px', fontSize: '10px', opacity: 0.9 }}>
+                {appUpdateInfo.message}
+              </div>
+            )}
+
+            {Array.isArray(appUpdateInfo.logs) && appUpdateInfo.logs.length > 0 && (
+              <pre
+                ref={updateLogsRef}
+                style={{
+                  margin: '8px 0 0 0',
+                  padding: '6px 8px',
+                  maxHeight: '110px',
+                  overflowY: 'auto',
+                  borderRadius: '4px',
+                  backgroundColor: 'rgba(0, 0, 0, 0.45)',
+                  color: '#cbd5e1',
+                  fontSize: '10px',
+                  lineHeight: 1.35,
+                  whiteSpace: 'pre-wrap',
+                  wordBreak: 'break-word'
+                }}
+              >
+                {appUpdateInfo.logs.slice(-15).join('\n')}
+              </pre>
+            )}
+          </div>
+        )}
+
+        {/* 4. Footer (Single Update App action always visible on any tab) */}
+        <div
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: '12px',
+            flexWrap: 'wrap',
+            marginTop: '16px',
+            paddingTop: '12px',
+            borderTop: '1px solid var(--border-color)'
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
+            <button
+              type="button"
+              onClick={handleUpdateApp}
+              disabled={isStartingUpdate || appUpdateInfo?.status === 'building' || appUpdateInfo?.can_update === false}
+              className="btn-secondary"
+              style={{
+                padding: '7px 14px',
+                borderRadius: '6px',
+                fontSize: '12px',
+                fontWeight: 600,
+                display: 'flex',
+                alignItems: 'center',
+                gap: '6px',
+                color: '#fbbf24',
+                border: '1px solid rgba(245, 158, 11, 0.4)',
+                backgroundColor: 'rgba(245, 158, 11, 0.1)',
+                opacity: (isStartingUpdate || appUpdateInfo?.status === 'building' || appUpdateInfo?.can_update === false) ? 0.6 : 1,
+                cursor: (isStartingUpdate || appUpdateInfo?.status === 'building' || appUpdateInfo?.can_update === false) ? 'not-allowed' : 'pointer'
+              }}
+              title="Run build_desktop_exe.bat to rebuild UI & Desktop .exe from latest code"
+            >
+              {(isStartingUpdate || appUpdateInfo?.status === 'building') ? (
+                <>
+                  <Loader2 size={13} className="animate-spin" />
+                  <span>Updating App...</span>
+                </>
+              ) : (
+                <>
+                  <RefreshCw size={13} />
+                  <span>Update App</span>
+                </>
+              )}
+            </button>
+
+            {appUpdateInfo?.is_frozen ? (
+              <label style={{ display: 'flex', alignItems: 'center', gap: '5px', fontSize: '11px', color: 'var(--text-muted)', cursor: 'pointer' }}>
+                <input
+                  type="checkbox"
+                  checked={autoRelaunchApp}
+                  onChange={(e) => setAutoRelaunchApp(e.target.checked)}
+                  style={{ accentColor: 'var(--accent-primary)' }}
+                />
+                <span>Auto-restart .exe</span>
+              </label>
+            ) : appUpdateInfo?.exe_updated_at ? (
+              <span style={{ fontSize: '10px', color: 'var(--text-muted)' }}>
+                Last .exe: {appUpdateInfo.exe_updated_at}
+              </span>
+            ) : null}
+          </div>
+
           <button onClick={onClose} className="btn-primary" style={{ padding: '7px 22px', borderRadius: '6px', fontWeight: 600 }}>
             Done
           </button>
