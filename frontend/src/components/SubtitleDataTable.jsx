@@ -63,6 +63,37 @@ export function smartWrapKhmerText(text, maxChars = 36) {
   return text;
 }
 
+// Single source of truth for the audio-engine badge. Shows the real engine/voice
+// so a Google-TTS or Offline MMS clip can never be mistaken for Piseth / Sreymom.
+function getAudioEngineBadge(engine, gender) {
+  if (engine === 'mms-offline') {
+    return {
+      label: '⚡ Local',
+      title: 'Meta MMS Khmer (Offline Engine) — not Piseth / Sreymom',
+      backgroundColor: 'rgba(16, 185, 129, 0.2)',
+      color: '#34d399',
+      border: '1px solid rgba(16, 185, 129, 0.3)'
+    };
+  }
+  if (engine === 'google-tts') {
+    return {
+      label: '⚠️ Google',
+      title: 'Google Translate TTS (legacy clip) — not Piseth / Sreymom. Regenerate with the Online engine.',
+      backgroundColor: 'rgba(245, 158, 11, 0.2)',
+      color: '#fbbf24',
+      border: '1px solid rgba(245, 158, 11, 0.35)'
+    };
+  }
+  const voiceName = typeof gender === 'string' && gender.startsWith('Male') ? 'Piseth' : 'Sreymom';
+  return {
+    label: `🌐 ${voiceName}`,
+    title: `Microsoft Edge-TTS — ${voiceName} Neural Voice`,
+    backgroundColor: 'rgba(59, 130, 246, 0.2)',
+    color: '#60a5fa',
+    border: '1px solid rgba(59, 130, 246, 0.3)'
+  };
+}
+
 export default function SubtitleDataTable({
   subtitles,
   selectedIds,
@@ -1266,6 +1297,7 @@ export default function SubtitleDataTable({
                   const isPlayingThis = playingAudioId === item.id;
                   const isError = item.audio_status === 'error';
                   const displayText = item.translated_text || item.text;
+                  const engineBadge = getAudioEngineBadge(item.audio_engine, item.gender);
 
                   return (
                     <tr
@@ -1563,13 +1595,13 @@ export default function SubtitleDataTable({
                                 padding: '1px 5px',
                                 borderRadius: '3px',
                                 fontWeight: 600,
-                                backgroundColor: item.audio_engine === 'mms-offline' ? 'rgba(16, 185, 129, 0.2)' : 'rgba(59, 130, 246, 0.2)',
-                                color: item.audio_engine === 'mms-offline' ? '#34d399' : '#60a5fa',
-                                border: item.audio_engine === 'mms-offline' ? '1px solid rgba(16, 185, 129, 0.3)' : '1px solid rgba(59, 130, 246, 0.3)'
+                                backgroundColor: engineBadge.backgroundColor,
+                                color: engineBadge.color,
+                                border: engineBadge.border
                               }}
-                              title={item.audio_engine === 'mms-offline' ? 'Meta MMS Khmer (Offline Engine)' : 'Microsoft Edge-TTS (Cloud Neural Voice)'}
+                              title={engineBadge.title}
                             >
-                              {item.audio_engine === 'mms-offline' ? '⚡ Local' : '🌐 Cloud'}
+                              {engineBadge.label}
                             </span>
                             {item.is_duration_exceeded && (
                               <span

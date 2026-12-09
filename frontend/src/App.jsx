@@ -1520,6 +1520,15 @@ export default function App() {
       watermark_move_mode: isCustomObject?.watermark_move_mode || 'corner_rotate'
     };
 
+    // The render modal now passes its complete set of edited tool settings.
+    // Apply every one of them instead of relying on subSettings, which does not
+    // contain all tool states (audio mixer, mirror/flip/rotate, watermark file, etc.).
+    // video_file_path stays per-item (set below in the /api/render/burn body).
+    if (isCustomObject) {
+      const { targetIds, nativeEvent, video_file_path, ...renderOverrides } = isCustomObject;
+      Object.assign(renderOpts, renderOverrides);
+    }
+
     if (renderOpts.add_logo_watermark && isCustomObject?.watermark_custom_file && !renderOpts.watermark_custom_path) {
       try {
         const formData = new FormData();

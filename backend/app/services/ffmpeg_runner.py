@@ -6,6 +6,7 @@ import logging
 import urllib.parse
 import subprocess
 import threading
+from collections import Counter
 from pathlib import Path
 from typing import Dict, Any, Optional, List
 
@@ -542,19 +543,31 @@ def render_and_burn_video(req: VideoBurnRequest) -> str:
 
     # Assemble complete ffmpeg command
     base_cmd = [FFMPEG_PATH, "-y", "-progress", "pipe:1", *cmd_inputs]
+
+    # Keep the audio track from ever being longer than the video track.
+    # If audio outlives video, a later concat/merge offsets the next clip by the
+    # audio duration and the video visibly freezes on its last frame at every join.
+    # Padding the audio and using -shortest guarantees both streams end together.
+    trim_to_video = False
+    if audio_mapping != "-an":
+        if not str(audio_mapping).startswith("["):
+            # Direct stream mapping such as "0:a?" -> route through a filter graph
+            audio_mapping = f"[{video_in}:a]"
+        filter_chains.append(f"{audio_mapping}apad[aoutpad]")
+        audio_mapping = "[aoutpad]"
+        trim_to_video = True
+
     full_filter_str = ";".join(filter_chains)
     base_cmd.extend(["-filter_complex", full_filter_str])
     base_cmd.extend(["-map", "[vout]"])
 
     if audio_mapping == "-an":
         base_cmd.append("-an")
-    elif audio_mapping == "[aout]":
-        base_cmd.extend(["-map", "[aout]"])
     else:
         base_cmd.extend(["-map", audio_mapping])
 
-    # End at video duration when looping BGM
-    if bgm_in is not None:
+    # End at video duration (audio is padded, so video always defines the end)
+    if trim_to_video:
         base_cmd.append("-shortest")
 
     def get_encode_flags(use_amf: bool) -> List[str]:
@@ -737,15 +750,196 @@ def resolve_video_file(fn: str) -> Path:
     raise FileNotFoundError(f"Video file '{fn}' not found in exports, uploads, or local disk.")
 
 
+def _safe_float(value: Any, default: float = 0.0) -> float:
+    """Lenient float parser used for ffprobe values."""
+    try:
+        val = float(value)
+        if val != val or val in (float("inf"), float("-inf")):
+            return default
+        return val
+    except (TypeError, ValueError):
+        return default
+
+
+def _parse_rate(value: Any) -> float:
+    """Parses ffprobe rational values such as '30000/1001' or '1/12800'."""
+    try:
+        text = str(value or "").strip()
+        if "/" in text:
+            num, den = text.split("/", 1)
+            numerator = _safe_float(num)
+            denominator = _safe_float(den)
+            return numerator / denominator if denominator > 0 else 0.0
+        return _safe_float(text)
+    except Exception:
+        return 0.0
+
+
+def probe_stream_info(file_path: Path) -> Dict[str, Any]:
+    """
+    Detailed stream probe used to build a glitch-free concatenation plan.
+    Tracks the real per-stream durations (audio can be longer than video, which
+    is what caused the video to freeze at join points).
+    """
+    info: Dict[str, Any] = {
+        "path": file_path,
+        "duration": 0.0,
+        "has_video": False,
+        "has_audio": False,
+        "v_duration": 0.0,
+        "a_duration": 0.0,
+    }
+    try:
+        cmd = [
+            FFPROBE_PATH, "-v", "error",
+            "-print_format", "json",
+            "-show_format", "-show_streams",
+            str(file_path)
+        ]
+        result = subprocess.run(
+            cmd,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            creationflags=SUBPROCESS_FLAGS
+        )
+        data = json.loads(result.stdout or "{}")
+    except Exception as exc:
+        logger.warning(f"Could not probe '{file_path}': {exc}")
+        return info
+
+    streams = data.get("streams", []) or []
+    fmt = data.get("format", {}) or {}
+    video = next(
+        (
+            s for s in streams
+            if s.get("codec_type") == "video"
+            and not (s.get("disposition") or {}).get("attached_pic")
+        ),
+        None
+    )
+    audio = next((s for s in streams if s.get("codec_type") == "audio"), None)
+
+    def stream_duration(stream: Optional[Dict[str, Any]], is_video: bool) -> float:
+        if not stream:
+            return 0.0
+        # 1. Exact stream duration from the container
+        dur = _safe_float(stream.get("duration"))
+        if dur > 0.05:
+            return dur
+        # 2. Frame count / frame rate (very accurate for constant frame rate video)
+        if is_video:
+            frames = _safe_float(stream.get("nb_frames"))
+            fps = _parse_rate(stream.get("avg_frame_rate")) or _parse_rate(stream.get("r_frame_rate"))
+            if frames > 0 and fps > 0:
+                return frames / fps
+        # 3. duration_ts * time_base
+        duration_ts = _safe_float(stream.get("duration_ts"))
+        time_base = _parse_rate(stream.get("time_base"))
+        if duration_ts > 0 and time_base > 0:
+            return duration_ts * time_base
+        return 0.0
+
+    rotation = 0
+    if video:
+        tags = video.get("tags") or {}
+        rotation = int(round(_safe_float(tags.get("rotate"))))
+        for side_data in (video.get("side_data_list") or []):
+            if isinstance(side_data, dict) and "rotation" in side_data:
+                rotation = int(round(_safe_float(side_data.get("rotation"))))
+        rotation = ((rotation % 360) + 360) % 360
+
+    width = int(_safe_float(video.get("width"))) if video else 0
+    height = int(_safe_float(video.get("height"))) if video else 0
+    display_width, display_height = (height, width) if (rotation in (90, 270) and width and height) else (width, height)
+
+    format_duration = _safe_float(fmt.get("duration"))
+    video_duration = stream_duration(video, True)
+    if video_duration <= 0.05 and video is not None:
+        # Last resort: container duration (may be audio-driven, so subtract a
+        # small safety margin so audio is never left longer than video).
+        video_duration = max(0.0, format_duration - 0.10)
+
+    info.update({
+        "duration": format_duration,
+        "has_video": video is not None,
+        "has_audio": audio is not None,
+        "v_codec": (video.get("codec_name") or "") if video else "",
+        "v_width": width,
+        "v_height": height,
+        "v_display_width": display_width,
+        "v_display_height": display_height,
+        "v_pix_fmt": (video.get("pix_fmt") or "") if video else "",
+        "v_profile": str(video.get("profile") or "") if video else "",
+        "v_level": str(video.get("level") or "") if video else "",
+        "v_fps": (_parse_rate(video.get("r_frame_rate")) or _parse_rate(video.get("avg_frame_rate"))) if video else 0.0,
+        "v_sar": (video.get("sample_aspect_ratio") or "") if video else "",
+        "v_field_order": (video.get("field_order") or "") if video else "",
+        "v_color_range": (video.get("color_range") or "") if video else "",
+        "v_color_space": (video.get("color_space") or "") if video else "",
+        "v_color_primaries": (video.get("color_primaries") or "") if video else "",
+        "v_color_transfer": (video.get("color_transfer") or "") if video else "",
+        "v_rotation": rotation,
+        "v_duration": video_duration,
+        "a_codec": (audio.get("codec_name") or "") if audio else "",
+        "a_sample_rate": int(_safe_float(audio.get("sample_rate"))) if audio else 0,
+        "a_channels": int(_safe_float(audio.get("channels"))) if audio else 0,
+        "a_channel_layout": (audio.get("channel_layout") or "") if audio else "",
+        "a_duration": stream_duration(audio, False),
+    })
+    return info
+
+
+def _normalize_sar(value: Any) -> str:
+    """Normalizes sample-aspect-ratio values so equivalent streams compare equal."""
+    text = str(value or "").strip()
+    if text in ("", "0:1", "0/1", "N/A", "unknown", "0.000000"):
+        return "1:1"
+    return text
+
+
+def _video_streams_copy_compatible(ref: Dict[str, Any], cur: Dict[str, Any]) -> bool:
+    """True when two H.264 streams can be joined losslessly with the concat demuxer."""
+    if not (ref.get("has_video") and cur.get("has_video")):
+        return False
+    # Only H.264 is guaranteed to play back well in the app / browsers after copy
+    if str(ref.get("v_codec")).lower() != "h264":
+        return False
+    for key in (
+        "v_codec", "v_width", "v_height", "v_pix_fmt", "v_profile", "v_level",
+        "v_field_order", "v_color_range", "v_color_space",
+        "v_color_primaries", "v_color_transfer", "v_rotation"
+    ):
+        if (ref.get(key) or "") != (cur.get(key) or ""):
+            return False
+    if _normalize_sar(ref.get("v_sar")) != _normalize_sar(cur.get("v_sar")):
+        return False
+    # A lossless join is only smooth when every clip has the same frame rate.
+    # Mixed rates must be re-encoded to one constant frame rate (see full path).
+    if abs(_safe_float(ref.get("v_fps")) - _safe_float(cur.get("v_fps"))) > 0.05:
+        return False
+    return True
+
+
 def concat_videos(
     video_filenames: List[str],
     custom_output_filename: Optional[str] = None,
     job_id: Optional[str] = None
 ) -> str:
     """
-    Concatenates multiple video files into a single master video file.
-    Uses fast stream copy (-c copy with concat demuxer) when codecs match,
-    with an automatic fallback to filter_complex re-encoding.
+    Concatenates multiple video files into a single seamless master video.
+
+    The previous implementation joined raw packets with the concat demuxer.
+    That produces a short video freeze at every join whenever a clip's audio
+    stream is longer than its video stream (the concat demuxer offsets the next
+    clip by the *longest* stream duration, so the video sits frozen while the
+    audio keeps playing).
+
+    This implementation normalizes every segment first (audio padded/trimmed to
+    the exact video duration, video copy when possible, re-encode only when
+    stream parameters differ) and only then joins the segments with stream copy.
     """
     if not video_filenames:
         raise ValueError("No video filenames provided for concatenation.")
@@ -776,91 +970,253 @@ def concat_videos(
         out_name = f"{Path(out_name).stem}_{uuid.uuid4().hex[:6]}.mp4"
         export_path = EXPORTS_DIR / out_name
 
-    temp_list_path = AUDIO_CACHE_DIR / f"concat_{uuid.uuid4().hex[:8]}.txt"
+    run_id = uuid.uuid4().hex[:8]
+    temp_list_path = AUDIO_CACHE_DIR / f"concat_{run_id}.txt"
+    normalized_paths: List[Path] = []
+    output_ready = False
+
     try:
-        # Write concat list with safe paths
-        with open(temp_list_path, "w", encoding="utf-8") as f:
-            for vp in resolved_paths:
-                safe_path = str(vp.resolve()).replace("\\", "/").replace("'", "'\\''")
-                f.write(f"file '{safe_path}'\n")
+        # ---------------------------------------------------------------
+        # 1. Probe every segment so we can build the correct plan
+        # ---------------------------------------------------------------
+        infos = [probe_stream_info(p) for p in resolved_paths]
+        for path, info in zip(resolved_paths, infos):
+            if not info.get("has_video"):
+                raise RuntimeError(f"File '{path.name}' has no video stream and cannot be merged.")
+
+        ref = infos[0]
+        fast_copy_ok = (
+            all(info.get("has_audio") for info in infos)
+            and all(_video_streams_copy_compatible(ref, info) for info in infos[1:])
+        )
+
+        # Pick the most common frame rate / resolution as the re-encode target so
+        # the majority of episodes are not frame-converted.
+        fps_counts = Counter(
+            round(_safe_float(info.get("v_fps")), 2)
+            for info in infos
+            if _safe_float(info.get("v_fps")) > 0
+        )
+        target_fps = fps_counts.most_common(1)[0][0] if fps_counts else 30.0
+
+        size_counts = Counter(
+            (info.get("v_display_width") or 0, info.get("v_display_height") or 0)
+            for info in infos
+            if (info.get("v_display_width") or 0) > 0 and (info.get("v_display_height") or 0) > 0
+        )
+        target_size = size_counts.most_common(1)[0][0] if size_counts else (1080, 1920)
+
+        # ---------------------------------------------------------------
+        # 2. Normalize each segment (audio length == video length)
+        # ---------------------------------------------------------------
+        total = len(resolved_paths)
+        for idx, (src_path, info) in enumerate(zip(resolved_paths, infos)):
+            if job_id:
+                pct = int(10 + (idx / max(total, 1)) * 70)
+                RENDER_PROGRESS[job_id]["progress"] = pct
+                RENDER_PROGRESS[job_id]["message"] = (
+                    f"Normalizing segment {idx + 1}/{total}: {src_path.name}..."
+                )
+
+            video_duration = _safe_float(info.get("v_duration"))
+            a_target = None
+            if video_duration > 0.15:
+                # Leave a tiny margin so the audio never ends after the video
+                a_target = max(0.10, video_duration - 0.04)
+
+            out_seg = AUDIO_CACHE_DIR / f"norm_{run_id}_{idx:03d}.mp4"
+            if out_seg.exists():
+                try:
+                    out_seg.unlink(missing_ok=True)
+                except Exception:
+                    pass
+
+            fallback_cmd: Optional[List[str]] = None
+            if fast_copy_ok:
+                # FAST PATH: identical H.264 streams -> copy video, normalize audio only
+                cmd = [
+                    FFMPEG_PATH, "-y",
+                    "-i", str(src_path),
+                    "-map", "0:v:0",
+                    "-map", "0:a:0",
+                    "-c:v", "copy",
+                    # One shared timescale prevents the concat demuxer from
+                    # miscalculating offsets when frame rates differ.
+                    "-video_track_timescale", "90000",
+                ]
+                if a_target is not None:
+                    cmd.extend([
+                        "-af",
+                        f"atrim=end={a_target:.3f},asetpts=PTS-STARTPTS,apad=whole_dur={a_target:.3f}"
+                    ])
+                else:
+                    cmd.extend(["-af", "apad,asetpts=PTS-STARTPTS"])
+                cmd.extend([
+                    "-c:a", "aac", "-b:a", "192k", "-ar", "48000", "-ac", "2",
+                    str(out_seg)
+                ])
+                if a_target is None:
+                    cmd.insert(-1, "-shortest")
+            else:
+                # FULL PATH: streams differ -> re-encode video (+ silence if no audio)
+                target_w = int(target_size[0] or 1920)
+                target_h = int(target_size[1] or 1080)
+                target_w -= target_w % 2
+                target_h -= target_h % 2
+                target_w = max(2, target_w)
+                target_h = max(2, target_h)
+                target_fps_val = max(1.0, min(_safe_float(target_fps) or 30.0, 120.0))
+
+                has_audio = bool(info.get("has_audio"))
+                cmd_inputs = ["-i", str(src_path)]
+                if has_audio:
+                    audio_src = "[0:a]"
+                else:
+                    # Generate infinite silence; -shortest ends it at the video end
+                    cmd_inputs.extend([
+                        "-f", "lavfi",
+                        "-i", "anullsrc=r=48000:cl=stereo"
+                    ])
+                    audio_src = "[1:a]"
+
+                # Video is re-encoded in this path, so padding the audio and using
+                # -shortest reliably makes both streams end on the same frame.
+                audio_filter = (
+                    f"{audio_src}aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo,"
+                    f"apad,asetpts=PTS-STARTPTS[a]"
+                )
+
+                video_filter = (
+                    f"[0:v]scale={target_w}:{target_h}:force_original_aspect_ratio=decrease,"
+                    f"pad={target_w}:{target_h}:(ow-iw)/2:(oh-ih)/2:color=black,"
+                    f"setsar=1,fps={target_fps_val:.6f},format=yuv420p[v]"
+                )
+
+                base_cmd = [
+                    FFMPEG_PATH, "-y",
+                    *cmd_inputs,
+                    "-filter_complex", f"{video_filter};{audio_filter}",
+                    "-map", "[v]",
+                    "-map", "[a]",
+                ]
+                tail_cmd = [
+                    "-c:a", "aac", "-b:a", "192k", "-ar", "48000", "-ac", "2",
+                    str(out_seg)
+                ]
+                # Try the GPU first (low CPU load / less heat), then fall back
+                # to libx264 on machines without a working AMF encoder.
+                cmd = [
+                    *base_cmd,
+                    "-c:v", "h264_amf", "-quality", "speed", "-rc", "cbr",
+                    "-b:v", "6M", "-pix_fmt", "yuv420p",
+                    *tail_cmd
+                ]
+                fallback_cmd = [
+                    *base_cmd,
+                    "-c:v", "libx264", "-preset", "veryfast", "-crf", "20",
+                    "-pix_fmt", "yuv420p",
+                    *tail_cmd
+                ]
+                # Audio is padded infinitely; video defines the end of the segment
+                cmd.insert(-1, "-shortest")
+                fallback_cmd.insert(-1, "-shortest")
+
+            proc = subprocess.run(
+                cmd,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                creationflags=SUBPROCESS_FLAGS
+            )
+            if (
+                (proc.returncode != 0 or not out_seg.exists() or out_seg.stat().st_size < 1000)
+                and fallback_cmd is not None
+            ):
+                proc = subprocess.run(
+                    fallback_cmd,
+                    capture_output=True,
+                    text=True,
+                    encoding="utf-8",
+                    errors="replace",
+                    creationflags=SUBPROCESS_FLAGS
+                )
+            if proc.returncode != 0 or not out_seg.exists() or out_seg.stat().st_size < 1000:
+                raise RuntimeError(
+                    f"Failed to normalize segment {idx + 1} ({src_path.name}): "
+                    f"{(proc.stderr or '')[-400:]}"
+                )
+            normalized_paths.append(out_seg)
+
+        # ---------------------------------------------------------------
+        # 3. Join the normalized (freeze-free) segments with stream copy
+        # ---------------------------------------------------------------
+        with open(temp_list_path, "w", encoding="utf-8") as handle:
+            for seg in normalized_paths:
+                safe_path = str(seg.resolve()).replace("\\", "/").replace("'", "'\\''")
+                handle.write(f"file '{safe_path}'\n")
 
         if job_id:
-            RENDER_PROGRESS[job_id]["progress"] = 30
+            RENDER_PROGRESS[job_id]["progress"] = 88
             RENDER_PROGRESS[job_id]["message"] = "Stitching video segments together..."
 
-        # 1. Attempt fast lossless stream copy
         copy_cmd = [
             FFMPEG_PATH, "-y",
             "-f", "concat",
             "-safe", "0",
             "-i", str(temp_list_path),
             "-c", "copy",
+            "-video_track_timescale", "90000",
+            "-movflags", "+faststart",
             str(export_path)
         ]
         proc = subprocess.run(
             copy_cmd,
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
             creationflags=SUBPROCESS_FLAGS
         )
+        output_ready = proc.returncode == 0 and export_path.exists() and export_path.stat().st_size > 1000
 
-        stream_copy_success = proc.returncode == 0 and export_path.exists() and export_path.stat().st_size > 1000
-
-        # 2. Fallback to re-encode concat if stream copy is not feasible
-        if not stream_copy_success:
+        # Fallback: re-encode concat of the already-normalized segments
+        if not output_ready:
             if job_id:
-                RENDER_PROGRESS[job_id]["progress"] = 50
-                RENDER_PROGRESS[job_id]["message"] = "Stream copy mismatch; re-encoding to seamless master MP4..."
+                RENDER_PROGRESS[job_id]["progress"] = 92
+                RENDER_PROGRESS[job_id]["message"] = "Re-encoding final join for a seamless master MP4..."
 
-            # First try re-encoding with concat demuxer (supports any number of files cleanly on Windows)
-            reencode_cmd = [
+            inputs: List[str] = []
+            filter_segments: List[str] = []
+            for i, seg in enumerate(normalized_paths):
+                inputs.extend(["-i", str(seg)])
+                filter_segments.append(f"[{i}:v][{i}:a]")
+
+            filter_str = f"{''.join(filter_segments)}concat=n={len(normalized_paths)}:v=1:a=1[v][a]"
+            fc_cmd = [
                 FFMPEG_PATH, "-y",
-                "-f", "concat",
-                "-safe", "0",
-                "-i", str(temp_list_path),
-                "-c:v", "libx264",
-                "-preset", "veryfast",
-                "-crf", "22",
+                *inputs,
+                "-filter_complex", filter_str,
+                "-map", "[v]",
+                "-map", "[a]",
+                "-c:v", "libx264", "-preset", "veryfast", "-crf", "20",
                 "-pix_fmt", "yuv420p",
-                "-c:a", "aac",
-                "-b:a", "192k",
+                "-c:a", "aac", "-b:a", "192k",
+                "-movflags", "+faststart",
                 str(export_path)
             ]
-            rc2 = subprocess.run(
-                reencode_cmd,
+            rc = subprocess.run(
+                fc_cmd,
                 capture_output=True,
                 text=True,
+                encoding="utf-8",
+                errors="replace",
                 creationflags=SUBPROCESS_FLAGS
             )
-            if rc2.returncode != 0 or not export_path.exists() or export_path.stat().st_size < 1000:
-                # If concat demuxer re-encode fails and list is small, try filter_complex
-                if len(resolved_paths) <= 30:
-                    inputs = []
-                    filter_segments = []
-                    for i, vp in enumerate(resolved_paths):
-                        inputs.extend(["-i", str(vp)])
-                        filter_segments.append(f"[{i}:v][{i}:a]")
-
-                    filter_str = f"{''.join(filter_segments)}concat=n={len(resolved_paths)}:v=1:a=1[v][a]"
-                    fc_cmd = [
-                        FFMPEG_PATH, "-y",
-                        *inputs,
-                        "-filter_complex", filter_str,
-                        "-map", "[v]",
-                        "-map", "[a]",
-                        "-c:v", "libx264",
-                        "-preset", "veryfast",
-                        "-crf", "22",
-                        "-pix_fmt", "yuv420p",
-                        "-c:a", "aac",
-                        "-b:a", "192k",
-                        str(export_path)
-                    ]
-                    rc3 = subprocess.run(fc_cmd, capture_output=True, text=True, creationflags=SUBPROCESS_FLAGS)
-                    if rc3.returncode != 0 or not export_path.exists() or export_path.stat().st_size < 1000:
-                        raise RuntimeError(f"Video concatenation failed: {rc3.stderr[-400:]}")
-                else:
-                    raise RuntimeError(f"Video concatenation failed: {rc2.stderr[-400:]}")
+            if rc.returncode != 0 or not export_path.exists() or export_path.stat().st_size < 1000:
+                raise RuntimeError(
+                    f"Video concatenation failed: {(rc.stderr or proc.stderr or '')[-400:]}"
+                )
 
         if job_id:
             RENDER_PROGRESS[job_id]["progress"] = 100
@@ -870,9 +1226,11 @@ def concat_videos(
         return out_name
 
     finally:
-        if temp_list_path.exists():
+        # Clean up temp list and normalized intermediates
+        for temp_path in [temp_list_path, *normalized_paths]:
             try:
-                os.remove(temp_list_path)
+                if temp_path.exists():
+                    temp_path.unlink(missing_ok=True)
             except Exception:
                 pass
 
@@ -982,7 +1340,7 @@ def split_video(
             "-avoid_negative_ts", "make_zero",
             str(export_path)
         ]
-        proc = subprocess.run(cmd, capture_output=True, text=True, creationflags=SUBPROCESS_FLAGS)
+        proc = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", creationflags=SUBPROCESS_FLAGS)
         success = proc.returncode == 0 and export_path.exists() and export_path.stat().st_size > 1000
 
         # Fallback to fast re-encoding if stream copy fails
@@ -999,7 +1357,7 @@ def split_video(
                 "-avoid_negative_ts", "make_zero",
                 str(export_path)
             ]
-            proc2 = subprocess.run(cmd_re, capture_output=True, text=True, creationflags=SUBPROCESS_FLAGS)
+            proc2 = subprocess.run(cmd_re, capture_output=True, text=True, encoding="utf-8", errors="replace", creationflags=SUBPROCESS_FLAGS)
             if proc2.returncode != 0 or not export_path.exists() or export_path.stat().st_size < 1000:
                 raise RuntimeError(f"Failed to split segment {idx + 1} ({out_name}): {proc2.stderr[-400:]}")
 
@@ -1102,7 +1460,7 @@ def render_mirror_video(
         RENDER_PROGRESS[job_id]["progress"] = 35
         RENDER_PROGRESS[job_id]["message"] = "Processing video mirror transform..."
 
-    proc = subprocess.run(cmd, capture_output=True, text=True, creationflags=SUBPROCESS_FLAGS)
+    proc = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", creationflags=SUBPROCESS_FLAGS)
     if proc.returncode != 0 or not export_path.exists() or export_path.stat().st_size < 1000:
         # Fallback to standard CPU libx264
         cmd_cpu = [
@@ -1113,7 +1471,7 @@ def render_mirror_video(
             "-c:a", "copy",
             str(export_path)
         ]
-        proc2 = subprocess.run(cmd_cpu, capture_output=True, text=True, creationflags=SUBPROCESS_FLAGS)
+        proc2 = subprocess.run(cmd_cpu, capture_output=True, text=True, encoding="utf-8", errors="replace", creationflags=SUBPROCESS_FLAGS)
         if proc2.returncode != 0 or not export_path.exists() or export_path.stat().st_size < 1000:
             raise RuntimeError(f"Video mirror processing failed: {proc2.stderr[-400:]}")
 

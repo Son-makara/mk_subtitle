@@ -234,8 +234,9 @@ def _gtts_language_code(voice: Optional[str]) -> str:
 
 def generate_speech_gtts_sync(text: str, output_path: str, voice: Optional[str] = None) -> bool:
     """
-    Emergency fallback when Edge-TTS is disconnected/rate-limited.
-    Uses Google Translate's public TTS endpoint (gTTS), which supports Khmer and most languages.
+    Manual/diagnostic helper only: uses Google Translate's public TTS endpoint (gTTS).
+    It is deliberately NOT used as an automatic fallback for the Online engine, because its
+    voice is different from the Sreymom / Piseth Neural voices.
     """
     try:
         from gtts import gTTS
@@ -367,7 +368,6 @@ async def generate_speech_for_text(
         if not voice or voice in ["km-KH-PisethNeural", "km-KH-SreymomNeural"]:
             voice = prof["voice"]
 
-    generated_offline = False
     active_engine = "edge-tts"
 
     # 1. If explicit MMS offline engine requested, run Meta MMS Khmer only if locally cached
@@ -376,7 +376,6 @@ async def generate_speech_for_text(
             raise RuntimeError("Offline Meta MMS model is not installed locally. Please use online Edge-TTS voice (Piseth / Sreymom).")
         loop = asyncio.get_event_loop()
         await loop.run_in_executor(None, generate_speech_mms_khmer_sync, clean_text, str(raw_path), gender)
-        generated_offline = True
         active_engine = "mms-offline"
     else:
         # 2. Online Edge-TTS with Auto-Retry & Resilient Connection Handling
@@ -416,40 +415,15 @@ async def generate_speech_for_text(
                 delay = min(0.6 * (1.5 ** attempt) + random.uniform(0.1, 0.4), 4.0)
                 await asyncio.sleep(delay)
 
-        # 3. Edge-TTS disconnected / rate-limited: try Google Translate TTS (different provider), then local MMS.
-        active_engine = "edge-tts"
-        if not edge_ok:
-            print(f"Notice: Edge-TTS failed ({last_error}), trying Google Translate TTS fallback...")
-            try:
-                loop = asyncio.get_event_loop()
-                gtts_ok = await loop.run_in_executor(
-                    None, generate_speech_gtts_sync, clean_text, str(raw_path), voice
-                )
-                if gtts_ok:
-                    edge_ok = True
-                    active_engine = "google-tts"
-                    generated_offline = False
-            except Exception as gtts_err:
-                _cleanup_file(raw_path)
-                print(f"Google-TTS fallback error: {gtts_err}")
-
-        if not edge_ok and "km-KH" in (voice or "") and is_mms_khmer_available():
-            print(f"Notice: Switching to local Meta MMS-TTS Khmer offline engine...")
-            try:
-                loop = asyncio.get_event_loop()
-                await loop.run_in_executor(None, generate_speech_mms_khmer_sync, clean_text, str(raw_path), gender)
-                generated_offline = True
-                active_engine = "mms-offline"
-                edge_ok = True
-            except Exception as mms_err:
-                _cleanup_file(raw_path)
-                print(f"Offline MMS fallback error: {mms_err}")
-
+        # 3. Strict voice guarantee: the Online engine must really be Piseth / Sreymom.
+        #    Never silently swap in Google-TTS or the offline MMS voice when Edge-TTS
+        #    is blocked / rate-limited. Report the failure so the user can retry or
+        #    explicitly choose the Offline engine instead.
         if not edge_ok:
             _cleanup_file(raw_path)
             raise RuntimeError(
-                f"All TTS providers failed. Edge-TTS: {last_error}. "
-                "Please check your internet connection or switch TTS engine."
+                f"Edge-TTS (Piseth / Sreymom) failed after {max_attempts} attempts: {last_error}. "
+                "Check your internet connection, or explicitly select the Meta MMS Khmer Offline engine."
             )
 
     duration = get_audio_duration(str(raw_path))
@@ -620,6 +594,7 @@ async def generate_batch_tts(
                     print(f"Error generating TTS for item #{item.index}: {e}")
                     item.audio_status = "error"
                     item.audio_error = str(e)
+                    item.audio_engine = None
                 return item
 
         tasks = [process_item(it.model_copy()) for it in items]

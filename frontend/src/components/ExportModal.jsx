@@ -1187,8 +1187,10 @@ export default function ExportModal({
     }
   };
 
-  // Centralized Burn / Render Submit Handler (Powers both inline button and persistent sticky footer)
-  const handleExecuteBurn = () => {
+  // Build one canonical options object so single / batch / combine render modes
+  // all receive exactly the same edited tool settings (logo, watermark, delogo,
+  // mirror, intro/outro, badge, text watermark, audio mixer, etc.).
+  const buildRenderOptions = (overrides = {}) => {
     const options = {
       subtitle_style: stylePreset,
       primary_color: stylePreset === 'anime_bold'
@@ -1273,8 +1275,15 @@ export default function ExportModal({
         part_index: g.part_index,
         custom_filename: g.custom_filename,
         item_indices: g.item_indices
-      })) : null
+      })) : null,
+      ...overrides
     };
+    return options;
+  };
+
+  // Centralized Burn / Render Submit Handler (Powers both inline button and persistent sticky footer)
+  const handleExecuteBurn = (overrides = {}) => {
+    const options = buildRenderOptions(overrides);
     if (renderScope === 'batch' && onBatchRender) {
       onBatchRender(options);
       onClose();
@@ -1577,9 +1586,16 @@ export default function ExportModal({
                     type="button"
                     onClick={() => {
                       if (selectedRenderMode === 'combine_all') {
-                        if (onBatchRender) onBatchRender({ combine_into_one: true, batch_output_mode: 'combine' });
+                        if (onBatchRender) onBatchRender(buildRenderOptions({
+                          combine_into_one: true,
+                          batch_output_mode: 'combine',
+                          combined_filename: combinedTitle || 'Combined_Full_Movie.mp4'
+                        }));
                       } else if (selectedRenderMode === 'batch_all') {
-                        if (onBatchRender) onBatchRender();
+                        if (onBatchRender) onBatchRender(buildRenderOptions({
+                          combine_into_one: false,
+                          batch_output_mode: 'separate'
+                        }));
                       } else {
                         handleExecuteBurn();
                       }
@@ -1696,7 +1712,10 @@ export default function ExportModal({
                       onClick={() => {
                         setSelectedRenderMode('batch_all');
                         setRenderDropdownOpen(false);
-                        if (onBatchRender) onBatchRender();
+                        if (onBatchRender) onBatchRender(buildRenderOptions({
+                          combine_into_one: false,
+                          batch_output_mode: 'separate'
+                        }));
                         onClose();
                       }}
                       style={{
@@ -1729,7 +1748,11 @@ export default function ExportModal({
                       onClick={() => {
                         setSelectedRenderMode('combine_all');
                         setRenderDropdownOpen(false);
-                        if (onBatchRender) onBatchRender({ combine_into_one: true, batch_output_mode: 'combine' });
+                        if (onBatchRender) onBatchRender(buildRenderOptions({
+                          combine_into_one: true,
+                          batch_output_mode: 'combine',
+                          combined_filename: combinedTitle || 'Combined_Full_Movie.mp4'
+                        }));
                         onClose();
                       }}
                       style={{

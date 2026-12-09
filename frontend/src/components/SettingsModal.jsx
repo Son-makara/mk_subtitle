@@ -1077,7 +1077,7 @@ export default function SettingsModal({
                 color: '#6ee7b7'
               }}
             >
-              ✓ Pitch-based automatic gender assignment is enabled. Whisper STT detects whether speaker is Male or Female and assigns voices accordingly.
+              ✓ Pitch-based automatic gender assignment is enabled. Whisper STT detects whether speaker is Male or Female and assigns voices accordingly. The Online engine always uses the real Piseth / Sreymom Neural voices — if the connection fails it reports an error instead of silently switching to another provider.
             </div>
           </div>
         )}
