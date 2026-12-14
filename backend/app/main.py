@@ -273,6 +273,19 @@ async def serve_asset(filename: str):
             return FileResponse(path, media_type=media)
     raise HTTPException(status_code=404, detail="Asset not found")
 
+@app.get("/api/video/probe")
+async def probe_video_endpoint(filename: str):
+    try:
+        fpath = resolve_video_file(filename)
+        metadata = await asyncio.to_thread(probe_video, fpath)
+        return {
+            "status": "success",
+            "filename": fpath.name,
+            "metadata": metadata
+        }
+    except Exception as e:
+        raise HTTPException(status_code=404, detail=f"Video probe failed: {str(e)}")
+
 @app.get("/api/video/{filename}")
 async def serve_video(filename: str):
     path = UPLOADS_DIR / filename
@@ -1447,19 +1460,6 @@ async def mirror_video_endpoint(req: VideoMirrorRequest):
         import traceback
         traceback.print_exc()
         raise HTTPException(status_code=500, detail=f"Video mirror failed: {str(e)}")
-
-@app.get("/api/video/probe")
-async def probe_video_endpoint(filename: str):
-    try:
-        fpath = resolve_video_file(filename)
-        metadata = await asyncio.to_thread(probe_video, fpath)
-        return {
-            "status": "success",
-            "filename": fpath.name,
-            "metadata": metadata
-        }
-    except Exception as e:
-        raise HTTPException(status_code=404, detail=f"Video probe failed: {str(e)}")
 
 # ==================== System App Update & Rebuild ====================
 

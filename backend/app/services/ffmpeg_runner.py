@@ -89,7 +89,8 @@ def probe_video(file_path: Path) -> Dict[str, Any]:
             "fps": fps_val,
             "fps_rational": r_fr or (str(fps_val) if fps_val else "30/1"),
             "audio_sample_rate": int(audio_stream.get("sample_rate", 44100)) if audio_stream else 44100,
-            "audio_channels": int(audio_stream.get("channels", 2)) if audio_stream else 2
+            "audio_channels": int(audio_stream.get("channels", 2)) if audio_stream else 2,
+            "bit_rate": int(float(data.get("format", {}).get("bit_rate") or 0))
         }
     except Exception as e:
         print(f"Probe video failed: {e}")
@@ -1480,7 +1481,10 @@ def render_speed_video(
 
     # Select encoder (AMD AMF first, CPU fallback below)
     if use_gpu:
-        encoder_args = ["-c:v", "h264_amf", "-quality", "speed", "-rc", "cbr", "-pix_fmt", "yuv420p"]
+        # Match the source bitrate so speed changes do not inflate file sizes
+        src_bps = int(probe.get("bit_rate") or 0)
+        target_bps = max(1_500_000, min(6_000_000, int(src_bps * 1.15))) if src_bps > 0 else 6_000_000
+        encoder_args = ["-c:v", "h264_amf", "-quality", "speed", "-rc", "cbr", "-b:v", str(target_bps), "-pix_fmt", "yuv420p"]
     else:
         encoder_args = ["-c:v", "libx264", "-preset", "veryfast", "-crf", "22", "-pix_fmt", "yuv420p"]
 

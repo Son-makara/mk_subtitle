@@ -40,7 +40,8 @@ import {
   FlipHorizontal,
   Smartphone,
   ScanText,
-  ChevronDown
+  ChevronDown,
+  Gauge
 } from 'lucide-react';
 
 import SubtitleDataTable from './components/SubtitleDataTable';
@@ -4209,6 +4210,7 @@ export default function App() {
                   type="button"
                   onClick={() => {
                     setRenderDropdownOpen(false);
+                    setExportType('burn');
                     setExportModalOpen(true);
                   }}
                   style={{
@@ -5968,6 +5970,35 @@ export default function App() {
                       <span>Split</span>
                     </button>
                   </div>
+
+                  {/* Video Speed Tool (batch 0.25x - 4x) */}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setExportType('speed');
+                      setExportModalOpen(true);
+                    }}
+                    style={{
+                      marginTop: '2px',
+                      padding: '6px 8px',
+                      fontSize: '10px',
+                      fontWeight: 700,
+                      borderRadius: '5px',
+                      border: '1px solid rgba(245, 158, 11, 0.35)',
+                      background: 'linear-gradient(90deg, rgba(245, 158, 11, 0.14) 0%, rgba(245, 158, 11, 0.04) 100%)',
+                      color: '#fbbf24',
+                      cursor: 'pointer',
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: '6px'
+                    }}
+                    title="Batch speed up / slow down videos (0.25x - 4x)"
+                  >
+                    <Gauge size={12} />
+                    <span>Video Speed</span>
+                    <span style={{ fontSize: '9px', fontWeight: 500, color: 'var(--text-muted)' }}>batch · 0.25x–4x</span>
+                    <ChevronRight size={12} style={{ marginLeft: 'auto' }} />
+                  </button>
                 </div>
               )}
             </div>
