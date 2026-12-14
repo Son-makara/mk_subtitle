@@ -1,7 +1,7 @@
 # MK Movie - Subtitle & Dubbing Studio
 
 > **Khmer AI Subtitle, Dubbing & Video Hard-Sub Studio**  
-> An all-in-one desktop and web application for automated video transcription (OpenAI Whisper & faster-whisper), offline hardsub OCR extraction (RapidOCR), AI translation to Khmer (Google Translate, Gemini Flash, & offline NLLB-200), pitch-matched Edge-TTS multi-character voice dubbing, vocal separation (UVR AI), interactive timeline range STT selection, CapCut-style studio effects (interactive delogo/blur box, anti-copyright mirror & zoom, episode badges, dynamic watermarks), and hardware-accelerated (AMD AMF / NVIDIA NVENC / CPU) multi-episode batch video rendering.
+> An all-in-one desktop and web application for automated video transcription (OpenAI Whisper & faster-whisper), offline hardsub OCR extraction (RapidOCR), AI translation to Khmer (Google Translate, Gemini Flash, & optional offline NLLB-200), pitch-matched Edge-TTS multi-character voice dubbing, UVR AI vocal separation, interactive timeline range STT selection, CapCut-style studio effects (interactive delogo/blur box, anti-copyright mirror & zoom, episode badges, dynamic watermarks), media utilities (merge, split, speed, quick mirror), and hardware-accelerated (AMD AMF GPU / CPU) multi-episode batch video rendering.
 
 ---
 
@@ -59,10 +59,10 @@
 | Requirement | Recommended | Notes |
 | :--- | :--- | :--- |
 | **Operating System** | **Windows 10 / 11 (64-bit)** | 1-click `setup.bat` & `run.bat` are built for Windows. macOS & Linux are supported via [Manual Cross-Platform Setup](#-advanced-manual-step-by-step-installation). |
-| **Python** | **3.10 – 3.12** (3.11 recommended) | Installed automatically by `setup.bat` on Windows if missing. |
+| **Python** | **3.10 – 3.14** (3.11 recommended) | Installed automatically by `setup.bat` on Windows if missing. |
 | **Node.js** | **LTS (18+ / 20+ / 22+)** | Installed automatically by `setup.bat` on Windows if missing. |
 | **Disk Space** | **5–10 GB free** | Needed for Python `venv`, PyTorch/CUDA, Whisper models, Node packages, and video exports. |
-| **GPU (Optional)** | NVIDIA (CUDA 12.4) or AMD (AMF) | NVIDIA accelerates Whisper STT; AMD AMF & NVIDIA NVENC accelerate video rendering. Works on CPU too. |
+| **GPU (Optional)** | NVIDIA (CUDA 12.4) or AMD (AMF) | NVIDIA CUDA accelerates Whisper STT through PyTorch; AMD AMF (`h264_amf`) accelerates video encoding. CPU fallback works everywhere. |
 | **Khmer Fonts** | `Kantumruy Pro`, `Khmer OS Siemreap`, `Khmer OS Battambang`, `Noto Sans Khmer` | **Important on a new PC:** Install Khmer fonts on the OS so burned-in Khmer subtitles render cleanly instead of boxes (`□□□`). |
 | **Internet** | Required during setup & cloud tools | Needed for initial downloads, Edge-TTS dubbing, Google Translate, and Gemini API. |
 
@@ -87,7 +87,7 @@
    - Simply double-click **`setup.bat`** in File Explorer (or run `.\setup.bat` in PowerShell).
 
 3. **What `setup.bat` does automatically**:
-   - 🔍 **Python**: Detects existing Python (3.10–3.12) or installs Python 3.11 with PATH configuration automatically.
+   - 🔍 **Python**: Detects existing Python (3.10–3.14) or installs Python 3.11 with PATH configuration automatically.
    - 📦 **Node.js & npm**: Checks for Node.js LTS; installs it automatically if missing.
    - 🎥 **FFmpeg & FFprobe**: Automatically downloads and extracts official FFmpeg essentials directly into `tools\ffmpeg.exe` and `tools\ffprobe.exe` (or copies from system PATH if already installed).
    - 🪟 **Microsoft Edge WebView2**: Verifies the desktop runtime is installed; installs silently if missing.
@@ -98,7 +98,7 @@
    - 🚀 **1-Click Launch & Desktop Shortcut**: Runs a backend import diagnostic, automatically creates a **`MK Subtitle Studio`** shortcut on your Windows Desktop, and offers to launch immediately!
 
 4. **Optional Extra Packages (Only If Needed)**:
-   `setup.bat` already installs all core studio dependencies from [`requirements.txt`](requirements.txt) (including `faster-whisper`, `rapidocr-onnxruntime`, `opencv-python`, `edge-tts`, `ai-edge-litert`, and `librosa` for UVR AI vocal separation) plus **PyInstaller** for building `.exe` packages. You only need these optional extras if you use offline HuggingFace models or PyInstaller is missing on an older setup:
+   `setup.bat` already installs all core studio dependencies from [`requirements.txt`](requirements.txt) (including `faster-whisper`, `rapidocr-onnxruntime` + OpenCV, `edge-tts`, `ai-edge-litert`, and `librosa` for UVR AI vocal separation), and also installs **PyInstaller** separately for building `.exe` packages. You only need these optional extras if you use offline HuggingFace models or an older setup is missing PyInstaller:
    ```powershell
    .\venv\Scripts\Activate.ps1
 
@@ -173,10 +173,10 @@ Once `setup.bat` (or manual setup) finishes, every feature in the studio is read
 | **🎯 Timeline Range STT** | **Ready** — Select missed speech with `Shift + Drag` | Instant Segment Extraction & Transcription |
 | **🌐 Translation to Khmer** | **Ready** — 100% Free Google Translate + Gemini Flash API (+ optional offline NLLB-200) | Cloud API (Instant) / Offline (`transformers`) |
 | **🗣️ Multi-Character Dubbing**| **Ready** — Edge-TTS Neural voices (`Piseth`, `Sreymom`, Elder, Child, Villain) | Auto Lip-Sync & Pitch-Preserved Speed Fit |
-| **🎵 UVR Vocal Separation** | **Ready** — MDX-Net AI Vocal & Background Music isolation (`librosa` recommended; FFmpeg fallback built in) | AI-Edge LiteRT / TFLite engine |
+| **🎵 UVR Vocal Separation** | **Ready** — MDX-Net AI Vocal & Background Music isolation (`librosa` MDX-Net; FFmpeg fallback built in) | AI-Edge LiteRT / TFLite engine |
 | **🎛️ CapCut Studio Tools** | **Ready** — Interactive Delogo Blur, Anti-Copyright, Ep Badges, Watermark | Real-time Video Canvas & GPU Burning |
-| **🎬 Video Hardsub Burning** | **Ready** — High-speed video rendering with custom watermark & styles | AMD AMF (`h264_amf`) / NVIDIA NVENC / CPU |
-| **🎞️ Batch Concat Demuxer** | **Ready** — Multi-episode merging without re-encoding in seconds | FFmpeg Stream Copy |
+| **🎬 Video Hardsub Burning** | **Ready** — High-speed video rendering with custom watermark & styles | AMD AMF (`h264_amf`) / CPU (`libx264`) |
+| **🎞️ Merge, Split & Speed** | **Ready** — Multi-episode merge, duration-based split, speed change, and quick mirror | Normalized concat + stream-copy fast path / re-encode fallback |
 | **🖥️ Desktop Application** | **Ready** — Lightweight native window with splash screen | Microsoft Edge WebView2 (Windows) / PyWebView |
 
 ---
@@ -231,11 +231,25 @@ If you prefer using your browser (Chrome, Edge, Brave) or want live hot-reloadin
 
 ---
 
+### Option 3: Rebuild After Pulling Updates (Windows, Source Copy)
+
+If you run from a Git clone and pull new code:
+
+1. Rebuild the frontend and portable executable:
+   ```powershell
+   .\run.bat build
+   ```
+2. Or open **Settings (⚙️) → Update App**. The button runs `build_desktop_exe.bat`, streams the build log, and rebuilds `frontend/dist` plus `dist\MK-Subtitle-Studio\MK-Subtitle-Studio.exe`.
+   - This requires the project source folder (it is not available inside a copied portable build).
+3. Restart the app after the build completes.
+
+---
+
 ## ⚙️ Google Gemini AI Integration & Settings
 
 The studio comes with **100% free built-in Google Translate** (no API key required).
 
-If you want enhanced context-aware movie subtitle translations, Dub-Fit polishing, or AI cover/title suggestions using Google Gemini:
+If you want enhanced context-aware movie subtitle translations and Dub-Fit polishing using Google Gemini:
 1. Click **Settings (⚙️)** in the studio top bar.
 2. Enter your **Google Gemini API Key** (Get free from [aistudio.google.com](https://aistudio.google.com/app/apikey)).
 3. The studio automatically verifies the key against Google's API and enables smart fallback across discovered Gemini models (such as `gemini-3-flash-preview`, `gemini-3.1-flash-lite-preview`, `gemini-2.0-flash`, `gemini-1.5-flash`).
@@ -253,9 +267,6 @@ $env:MK_DEBUG="True"
 
 ---
 
-
----
-
 ## 🚀 Key Features & Studio Toolsets
 
 ### 1. 🎯 Timeline Range Selection & Targeted STT
@@ -263,14 +274,15 @@ $env:MK_DEBUG="True"
 - **`🎯 Range STT` Tool**: Toggle range selection mode with one click to select ranges using only the mouse.
 - **Floating Range Action Bar**:
   - `🎙️ Transcribe STT`: Automatically cuts the audio segment, runs Whisper, translates to Khmer, and inserts new subtitle lines into the timeline.
+  - `🔍 OCR Hardsub`: Opens the hardsub OCR extractor for the selected range and adds detected on-screen text to the timeline.
   - `➕ Add Line`: Creates an empty subtitle block spanning the selected duration.
-  - `Play`: Immediately jumps playhead to preview the selected audio slice.
+  - `Play`: Moves the playhead to the start of the selected range for preview.
   - **Draggable Boundary Handles**: Drag the left or right edges to fine-tune start/end timestamps down to milliseconds.
   - `🎙️ STT Line`: One-click re-transcribe for individual selected subtitle blocks.
 
 ### 2. 🔍 Video OCR: Hardsub Text Extractor (100% Offline RapidOCR)
 - **Direct Video Pixel Subtitle Extraction**: Extract hardcoded Chinese, English, Thai, or foreign subtitles burned into video frames without relying on audio speech.
-- **Interactive Subtitle ROI Bounding Box**: Fine-tune the subtitle detection area with presets (`Bottom Subtitle`, `Lower Half`, `Top Header`) or custom sliders (Top Y, Left X, Width, Height).
+- **Interactive Subtitle ROI Bounding Box**: Fine-tune the subtitle detection area with presets (`Bottom Subtitle`, `Tight Bottom`, `Lower Half`, `Top Header`) or custom sliders (Top Y, Left X, Width, Height).
 - **Instant Frame Test Preview**: Click `Test ROI` to see the exact cropped frame and detected text at the current cursor timestamp before running a full scan.
 - **Auto-Clustering & Temporal Merging**: Intelligent string similarity matching merges consecutive matching frames into clean subtitle intervals.
 - **Integrated Khmer Auto-Translate**: Automatically translates extracted text to Khmer via Google Translate or Gemini Flash and adds them directly to the Timeline.
@@ -280,7 +292,6 @@ Integrated directly beneath the video player with persistent auto-saving (`/api/
 - **🔲 Blur Box (Interactive Delogo)**: Drag-and-drop on-screen blur box to conceal foreign TV station watermarks. Supports Rectangle, Rounded Box, and Oval shapes with adjustable blur strength and borders.
 - **🏷️ Watermark Branding**: Add custom logo images or styled channel text with opacity, positioning, and **Auto-Move Mode** (shifts positions every X seconds to bypass platform copyright fingerprinting).
 - **🪞 Mirror & Shield Protection**: Horizontal flip, vertical flip, degree rotation, subtle zoom (e.g. 1.03x), and video speed adjustment to avoid copyright strikes.
-- **📱 9:16 TikTok / Reels / Shorts Canvas Mode**: 1-click aspect ratio switcher between `16:9 Landscape`, `9:16 Vertical`, and `1:1 Square`. Features real-time canvas preview with Gaussian blurred background fill and seamless GPU rendering.
 - **🔊 Audio & BGM Ducking**: Dynamic audio ducking that automatically softens background music when dubbed Khmer speech plays, plus custom MP3/WAV background music track support.
 - **🎚️ Multi-Track Audio Mixer (DAW)**: Dedicated professional channel fader modal controlling Track A0 (Original Video Audio), Track B1 (Clean BGM / Music), Track A1 (Khmer Dubbed Voice), and Master Bus Output with Mute/Solo, dB indicators, animated VU meters, and presets.
 - **🎨 Subtitle Style Presets**: 1-click styles (⭐ Yellow, ⬛ Box Dark, ⚪ White, ⚡ Anime, 🏆 Gold, 🩸 Red), font size slider, and vertical position offset.
@@ -309,20 +320,38 @@ Integrated directly beneath the video player with persistent auto-saving (`/api/
 | Shortcut | Action |
 | :--- | :--- |
 | **`Space`** | Play / Pause Video & Timeline |
-| **`Arrow Left / Right`** | Step 0.1s backward / forward (`Shift` for 1.0s) |
-| **`Ctrl + Mouse Wheel`** | Smooth Zoom Timeline (100% to 800%) |
-| **`Shift + Mouse Drag`** | Select Timeline Range for Whisper STT |
-| **`Ctrl + Enter`** | Add New Subtitle Line at Current Playhead |
-| **`Ctrl + M`** | Merge Selected Subtitle Lines |
+| **`F`** | Toggle Fullscreen Cinema Mode |
+| **`M`** | Toggle Mute / Unmute |
+| **`,` / `.`** | Step One Frame Backward / Forward |
+| **`←` / `→`** | Step 0.1s backward / forward (`Shift` for 1.0s) |
+| **`Home` / `End`** | Jump to Start / End of Video |
+| **`[` / `]`** | Adjust Playback Speed; with subtitle(s) selected, snap Start / End to playhead |
+| **`Ctrl + Mouse Wheel`** | Smooth Timeline Zoom (100% to 800%) |
+| **`Shift + Mouse Drag`** | Select Timeline Range for Whisper STT / Hardsub OCR |
+| **`Ctrl + R`** *(or `Ctrl + E`)* | 1-Click Render Current Video (AMF GPU / CPU) |
+| **`Ctrl + Shift + R`** | Batch Render All Queued Videos |
+| **`Ctrl + G`** | Generate Khmer AI Voice for Selected Lines |
 | **`Ctrl + T`** | Translate Subtitles to Khmer |
-| **`Ctrl + E`** | One-Click Render Video (AMF GPU / CPU) |
+| **`Ctrl + M`** | Merge Selected Subtitle Lines |
+| **`Ctrl + Enter`** | Add New Subtitle Line at Current Playhead |
 | **`Ctrl + Space`** | Preview Audio of Selected Subtitle Line |
-| **`L`** | Toggle Continuous Loop Playback for Selected Line |
-| **`F`** | Toggle Fullscreen Video Player |
+| **`P`** | Preview / Generate Voice for Selected Line |
+| **`L`** | Loop-Play Selected Subtitle Line |
+| **`Delete`** | Delete Selected Subtitle Line(s) |
+| **`Alt + ↑ / ↓`** (or `PageUp` / `PageDown`) | Previous / Next Video in Queue |
+| **`Ctrl + ,`** | Open Settings |
+| **`?`** / **`F1`** | Open Keyboard Shortcuts Cheat Sheet |
 
----
+### 7. ✂️ Export & Media Utilities
 
+Open the Export dialog from the studio toolbar (`Export` / scissors button) to access all media utilities in one place:
 
+- **🎬 Burn & Render**: Burn Khmer subtitles, dubbing, watermarks, blur boxes, badges, audio mixer settings, and anti-copyright transforms into a final MP4.
+- **🔗 Merge Files**: Reorder queued or local files and combine them into one movie. Each segment is normalized (audio padded/trimmed to video length) before concatenation; compatible H.264 streams use a fast stream-copy path, with automatic re-encode fallback for mixed resolutions/frame rates.
+- **✂️ Split Video**: Auto-calculate segments by target minutes (e.g. 30-minute parts), edit boundaries, and export multiple files in one run.
+- **⚡ Speed**: Speed up or slow down video from `0.25x` to `4x` while keeping audio in sync and optionally preserving pitch.
+- **🪞 Quick Mirror**: Render horizontal/vertical flips and `0°` / `90°` / `180°` / `270°` rotation without burning subtitles.
+- **📄 Export Subs**: Export the timeline as an SRT subtitle file with optional translated Khmer text.
 
 ---
 
@@ -334,7 +363,7 @@ If you prefer installing tools manually without `setup.bat`, or are setting up o
 <summary><b>Click to expand manual setup instructions (Windows, macOS & Linux)</b></summary>
 
 ### 1. Prerequisites:
-- **Python**: [python.org/downloads](https://www.python.org/downloads/) (3.10–3.12; on Windows, check `[X] Add python.exe to PATH`).
+- **Python**: [python.org/downloads](https://www.python.org/downloads/) (3.10–3.14; on Windows, check `[X] Add python.exe to PATH`).
 - **Node.js**: [nodejs.org](https://nodejs.org/) (LTS version).
 - **FFmpeg & FFprobe**:
   - **Windows**: [gyan.dev/ffmpeg/builds](https://www.gyan.dev/ffmpeg/builds/) — extract `ffmpeg.exe` and `ffprobe.exe` into `tools/` (or install via `winget install Gyan.FFmpeg`).
