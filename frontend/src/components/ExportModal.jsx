@@ -796,129 +796,53 @@ export default function ExportModal({
   };
 
   // ===================== Video Speed State & Methods =====================
-  const [speedItems, setSpeedItems] = useState([]);
+  const [speedVideoPath, setSpeedVideoPath] = useState('');
+  const [speedVideoName, setSpeedVideoName] = useState('');
+  const [speedDuration, setSpeedDuration] = useState(0);
   const [speedValue, setSpeedValue] = useState(1.5);
   const [keepPitch, setKeepPitch] = useState(true);
+  const [speedOutputName, setSpeedOutputName] = useState('');
   const [isSpeedRendering, setIsSpeedRendering] = useState(false);
   const [speedProgress, setSpeedProgress] = useState(0);
   const [speedStatusText, setSpeedStatusText] = useState('');
-  const [speedResults, setSpeedResults] = useState([]);
-  const [speedCurrentIndex, setSpeedCurrentIndex] = useState(-1);
-  const [speedUploadStatus, setSpeedUploadStatus] = useState('');
+  const [speedResult, setSpeedResult] = useState(null);
   const [showSpeedExportPicker, setShowSpeedExportPicker] = useState(false);
   const [speedExportedFiles, setSpeedExportedFiles] = useState([]);
   const speedFileInputRef = useRef(null);
 
   const speedPresets = [0.5, 0.75, 1, 1.25, 1.5, 2];
   const speedTag = Number(speedValue).toFixed(2).replace(/\.?0+$/, '');
-  const totalSpeedOriginal = speedItems.reduce((sum, it) => sum + (Number(it.duration) || 0), 0);
-  const totalSpeedNew = totalSpeedOriginal / Math.max(0.25, Number(speedValue) || 1);
-  const speedAutoFilledRef = useRef(false);
 
-  // Human-friendly duration in minutes (e.g. "12.6 min") instead of 00:12:36
-  const formatSpeedMinutes = (sec) => {
-    const total = Number(sec) || 0;
-    if (total <= 0) return '—';
-    return `${(total / 60).toFixed(1)} min`;
-  };
-
-  const probeVideoDuration = async (path) => {
+  const handleSelectSpeedVideo = async (filePathOrName, displayName) => {
+    setSpeedVideoPath(filePathOrName);
+    setSpeedVideoName(displayName || filePathOrName);
+    setSpeedResult(null);
+    setShowSpeedExportPicker(false);
+    setSpeedOutputName('');
     try {
-      const res = await fetch(`/api/video/probe?filename=${encodeURIComponent(path)}`);
+      const res = await fetch(`/api/video/probe?filename=${encodeURIComponent(filePathOrName)}`);
       if (res.ok) {
         const data = await res.json();
-        return Number(data.metadata?.duration) || 0;
+        setSpeedDuration(data.metadata?.duration || 0);
+        return;
       }
     } catch (e) {
       console.warn('Probe failed:', e);
     }
-    return 0;
+    const videoEl = document.querySelector('video');
+    setSpeedDuration((videoEl && videoEl.duration && !isNaN(videoEl.duration)) ? videoEl.duration : 0);
   };
 
-  const handleAddSpeedItems = async (rawItems) => {
-    const clean = (rawItems || []).filter((it) => it && it.path);
-    if (clean.length === 0) return;
-    const withDurations = await Promise.all(
-      clean.map(async (it) => ({
-        ...it,
-        duration: Number(it.duration) || (await probeVideoDuration(it.path))
-      }))
-    );
-    setSpeedItems((prev) => {
-      const existing = new Set(prev.map((i) => i.path));
-      return [...prev, ...withDurations.filter((i) => !existing.has(i.path))];
-    });
-  };
-
-  const handleRemoveSpeedItem = (id) => {
-    setSpeedItems((prev) => prev.filter((i) => i.id !== id));
-  };
-
-  const handleAddQueueToSpeed = () => {
-    const items = (queue || [])
-      .map((v, i) => ({
-        id: 'q_' + (v.id || i),
-        path: v.filePath || v.serverFilename,
-        name: v.name || v.serverFilename || `Episode ${i + 1}`,
-        duration: Number(v.duration) || 0
-      }))
-      .filter((i) => i.path);
-    if (items.length === 0) {
-      alert('No videos found in the queue.');
-      return;
-    }
-    handleAddSpeedItems(items);
-  };
-
-  const handleSpeedFilesSelected = async (files) => {
-    const arr = Array.from(files || []);
-    if (arr.length === 0) return;
-    const uploaded = [];
-    try {
-      for (let i = 0; i < arr.length; i++) {
-        const f = arr[i];
-        setSpeedUploadStatus(`Uploading ${i + 1}/${arr.length}: ${f.name}`);
-        const formData = new FormData();
-        formData.append('file', f);
-        const res = await fetch('/api/upload/video', { method: 'POST', body: formData });
-        if (res.ok) {
-          const data = await res.json();
-          uploaded.push({
-            id: 'loc_' + Date.now() + '_' + i,
-            path: data.filename,
-            name: f.name,
-            duration: Number(data.metadata?.duration) || 0
-          });
-        }
-      }
-      if (uploaded.length > 0) await handleAddSpeedItems(uploaded);
-    } catch (e) {
-      alert('Upload error: ' + e.message);
-    } finally {
-      setSpeedUploadStatus('');
-    }
-  };
-
-  // Auto-fill the speed queue once when the tool is opened (from the Tools/GPU launcher)
   useEffect(() => {
-    if (activeTab !== 'speed' || speedAutoFilledRef.current) return;
-    speedAutoFilledRef.current = true;
-
-    const fromQueue = (queue || [])
-      .map((v, i) => ({
-        id: 'q_' + (v.id || i),
-        path: v.serverFilename || v.filePath,
-        name: v.name || v.serverFilename || `Episode ${i + 1}`,
-        duration: Number(v.duration) || 0
-      }))
-      .filter((i) => i.path);
-
-    if (fromQueue.length > 0) {
-      handleAddSpeedItems(fromQueue);
-    } else if (videoUrl) {
-      handleAddSpeedItems([{ id: 'active_video', path: videoUrl, name: 'Active video', duration: 0 }]);
+    if (activeTab === 'speed' && !speedVideoPath) {
+      const activeQueueItem = queue && queue.length > 0 ? (queue.find((q) => q.id === selectedQueueIds?.[0]) || queue[0]) : null;
+      const activeName = activeQueueItem?.name || activeQueueItem?.serverFilename || 'Video.mp4';
+      const activePath = activeQueueItem?.filePath || activeQueueItem?.serverFilename || videoUrl || null;
+      if (activePath) {
+        handleSelectSpeedVideo(activePath, activeName);
+      }
     }
-  }, [activeTab, queue, videoUrl]);
+  }, [activeTab, speedVideoPath, queue, videoUrl]);
 
   const handleFetchSpeedExports = async () => {
     const files = await fetchExportedFiles();
@@ -927,8 +851,8 @@ export default function ExportModal({
   };
 
   const handleExecuteSpeed = async () => {
-    if (speedItems.length === 0) {
-      alert('Please add at least one video to change speed.');
+    if (!speedVideoPath) {
+      alert('Please choose a video file to change speed.');
       return;
     }
     if (Math.abs(speedValue - 1) < 0.01) {
@@ -937,62 +861,51 @@ export default function ExportModal({
     }
 
     setIsSpeedRendering(true);
-    setSpeedResults([]);
-    setSpeedProgress(0);
-    setSpeedCurrentIndex(0);
-    const completed = [];
+    setSpeedResult(null);
+    setSpeedProgress(5);
+    setSpeedStatusText('Preparing speed render...');
+    const jobId = 'speed_' + Math.random().toString(36).substr(2, 9);
 
-    for (let i = 0; i < speedItems.length; i++) {
-      const item = speedItems[i];
-      setSpeedCurrentIndex(i);
-      setSpeedStatusText(`Rendering ${i + 1}/${speedItems.length}: ${item.name}`);
-      setSpeedProgress(Math.round((i / speedItems.length) * 100));
-      const jobId = 'speed_' + Date.now() + '_' + i;
-
-      const pollInterval = setInterval(async () => {
-        try {
-          const pRes = await fetch(`/api/render/progress/${jobId}`);
-          if (pRes.ok) {
-            const pData = await pRes.json();
-            const itemPct = Number(pData.progress) || 0;
-            setSpeedProgress(Math.round(((i + itemPct / 100) / speedItems.length) * 100));
-          }
-        } catch (e) {}
-      }, 800);
-
+    const pollInterval = setInterval(async () => {
       try {
-        const res = await fetch('/api/render/speed', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            video_filename: item.path,
-            speed: speedValue,
-            keep_pitch: keepPitch,
-            use_amf_gpu: useAmfGpu,
-            job_id: jobId
-          })
-        });
-        clearInterval(pollInterval);
-        if (!res.ok) {
-          const errData = await res.json().catch(() => ({}));
-          throw new Error(errData.detail || 'Video speed render failed.');
+        const pRes = await fetch(`/api/render/progress/${jobId}`);
+        if (pRes.ok) {
+          const pData = await pRes.json();
+          if (pData.progress) setSpeedProgress(pData.progress);
+          if (pData.message) setSpeedStatusText(pData.message);
         }
-        const data = await res.json();
-        completed.push({ ...data, source_name: item.name });
-        setSpeedResults([...completed]);
-        setSpeedProgress(Math.round(((i + 1) / speedItems.length) * 100));
-      } catch (err) {
-        clearInterval(pollInterval);
-        completed.push({ error: err.message, source_name: item.name });
-        setSpeedResults([...completed]);
-        setSpeedProgress(Math.round(((i + 1) / speedItems.length) * 100));
-      }
-    }
+      } catch (e) {}
+    }, 800);
 
-    const succeeded = completed.filter((r) => !r.error).length;
-    setSpeedStatusText(`Completed ${succeeded}/${speedItems.length} video(s).`);
-    setSpeedCurrentIndex(-1);
-    setIsSpeedRendering(false);
+    try {
+      const res = await fetch('/api/render/speed', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          video_filename: speedVideoPath,
+          speed: speedValue,
+          keep_pitch: keepPitch,
+          custom_output_filename: speedOutputName || null,
+          job_id: jobId
+        })
+      });
+
+      clearInterval(pollInterval);
+      if (!res.ok) {
+        const errData = await res.json().catch(() => ({}));
+        throw new Error(errData.detail || 'Video speed render failed.');
+      }
+
+      const data = await res.json();
+      setSpeedProgress(100);
+      setSpeedResult(data);
+      setSpeedStatusText(`Rendered successfully at ${speedValue}x!`);
+    } catch (err) {
+      clearInterval(pollInterval);
+      alert('Speed render error: ' + err.message);
+    } finally {
+      setIsSpeedRendering(false);
+    }
   };
 
   // Check if any subtitle item has Khmer TTS voice generated
@@ -1640,6 +1553,27 @@ export default function ExportModal({
               >
                 <Scissors size={12} />
                 <span>Split Video</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setActiveTab('speed')}
+                style={{
+                  padding: '4px 10px',
+                  borderRadius: '6px',
+                  fontSize: '11px',
+                  fontWeight: 600,
+                  cursor: 'pointer',
+                  border: 'none',
+                  backgroundColor: activeTab === 'speed' ? 'rgba(245, 158, 11, 0.2)' : 'transparent',
+                  color: activeTab === 'speed' ? '#fbbf24' : 'var(--text-muted)',
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: '5px'
+                }}
+              >
+                <Gauge size={12} />
+                <span>Speed</span>
               </button>
 
               <button
@@ -2904,10 +2838,10 @@ export default function ExportModal({
                 </div>
                 <div>
                   <div style={{ fontSize: '13px', fontWeight: 600, color: 'var(--text-bright)' }}>
-                    Batch Video Speed Converter
+                    Fast / Slow Video Speed Renderer
                   </div>
                   <div style={{ fontSize: '11px', color: 'var(--text-muted)' }}>
-                    Speed up or slow down multiple videos (0.25x – 4x) in one run. Audio stays in sync.
+                    Speed up or slow down any video from 0.25x to 4x while keeping audio in sync.
                   </div>
                 </div>
               </div>
@@ -2919,56 +2853,117 @@ export default function ExportModal({
               </div>
             </div>
 
-            {/* Batch Queue / File Selector */}
-            <div style={{ padding: '14px', borderRadius: '10px', backgroundColor: 'var(--bg-base)', border: '1px solid var(--border-color)', display: 'flex', flexDirection: 'column', gap: '10px' }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
-                <div>
-                  <div style={{ fontSize: '12px', fontWeight: 600, color: 'var(--text-bright)' }}>
-                    Videos to convert
-                    <span style={{ marginLeft: '6px', fontSize: '10px', fontWeight: 700, color: '#fbbf24', backgroundColor: 'rgba(245, 158, 11, 0.15)', padding: '1px 6px', borderRadius: '10px' }}>
-                      {speedItems.length}
-                    </span>
-                  </div>
-                  <div style={{ fontSize: '10px', color: 'var(--text-muted)' }}>
-                    Add several files, the whole queue, or rendered exports.
-                  </div>
+            {/* Success Result View if speed render finished */}
+            {speedResult && (
+              <div
+                style={{
+                  padding: '16px',
+                  backgroundColor: 'rgba(16, 185, 129, 0.12)',
+                  border: '1px solid rgba(16, 185, 129, 0.35)',
+                  borderRadius: '10px',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: '12px'
+                }}
+              >
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '8px', color: '#34d399', fontWeight: 600, fontSize: '14px' }}>
+                  <CheckCircle2 size={18} />
+                  <span>Speed Render Complete ({speedResult.speed}x)!</span>
                 </div>
-                <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
+                <div
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    padding: '8px 12px',
+                    backgroundColor: 'rgba(0,0,0,0.3)',
+                    borderRadius: '6px',
+                    fontSize: '12px',
+                    gap: '10px'
+                  }}
+                >
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px', minWidth: 0, flex: 1 }}>
+                    <Film size={15} style={{ color: '#fbbf24', flexShrink: 0 }} />
+                    <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', color: 'var(--text-bright)', fontWeight: 600 }}>{speedResult.filename}</span>
+                    <span style={{ color: 'var(--text-muted)', fontSize: '11px', flexShrink: 0 }}>({speedResult.size_mb} MB)</span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => downloadFile({ downloadUrl: speedResult.download_url, filename: speedResult.filename || `speed_${speedResult.speed}x.mp4`, openFolder: true })}
+                    className="btn-primary"
+                    style={{ fontSize: '11px', padding: '4px 10px', border: 'none', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '4px', flexShrink: 0 }}
+                  >
+                    <Download size={12} />
+                    <span>Download</span>
+                  </button>
+                </div>
+                <div style={{ display: 'flex', justifyContent: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      try {
+                        await fetch('/api/exports/open-folder', { method: 'POST' });
+                      } catch (e) {
+                        console.warn(e);
+                      }
+                    }}
+                    className="btn-secondary"
+                    style={{ fontSize: '12px', padding: '6px 12px', display: 'flex', alignItems: 'center', gap: '6px' }}
+                  >
+                    <FolderCheck size={14} style={{ color: '#34d399' }} />
+                    <span>Open in Folder</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setSpeedResult(null)}
+                    className="btn-secondary"
+                    style={{ fontSize: '12px', padding: '6px 12px' }}
+                  >
+                    Render Another Speed
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {/* Target Video File Selector */}
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                <label style={{ fontSize: '12px', fontWeight: 600, color: 'var(--text-muted)' }}>
+                  Selected Video File to Speed Up / Slow Down:
+                </label>
+                <div style={{ display: 'flex', gap: '6px' }}>
                   <input
                     type="file"
                     accept="video/*"
-                    multiple
                     ref={speedFileInputRef}
                     style={{ display: 'none' }}
-                    onChange={(e) => {
-                      handleSpeedFilesSelected(e.target.files);
-                      e.target.value = '';
+                    onChange={async (e) => {
+                      if (e.target.files && e.target.files[0]) {
+                        const f = e.target.files[0];
+                        const formData = new FormData();
+                        formData.append('file', f);
+                        const res = await fetch('/api/upload/video', { method: 'POST', body: formData });
+                        if (res.ok) {
+                          const data = await res.json();
+                          handleSelectSpeedVideo(data.filename, f.name);
+                        } else {
+                          alert('Upload failed. Please try another video file.');
+                        }
+                      }
                     }}
                   />
                   <button
                     type="button"
                     onClick={() => speedFileInputRef.current?.click()}
-                    disabled={isSpeedRendering}
                     className="btn-secondary"
                     style={{ fontSize: '11px', padding: '4px 8px', display: 'flex', alignItems: 'center', gap: '4px' }}
                   >
                     <FolderOpen size={12} />
-                    <span>Add Files</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={handleAddQueueToSpeed}
-                    disabled={isSpeedRendering || !queue || queue.length === 0}
-                    className="btn-secondary"
-                    style={{ fontSize: '11px', padding: '4px 8px', display: 'flex', alignItems: 'center', gap: '4px' }}
-                  >
-                    <Layers size={12} style={{ color: '#38bdf8' }} />
-                    <span>From Queue ({queue?.length || 0})</span>
+                    <span>Upload Local File</span>
                   </button>
                   <button
                     type="button"
                     onClick={handleFetchSpeedExports}
-                    disabled={isSpeedRendering}
                     className="btn-secondary"
                     style={{ fontSize: '11px', padding: '4px 8px', display: 'flex', alignItems: 'center', gap: '4px' }}
                   >
@@ -2978,184 +2973,44 @@ export default function ExportModal({
                 </div>
               </div>
 
-              {speedUploadStatus && (
-                <div style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '11px', color: '#fbbf24' }}>
-                  <Loader2 size={12} className="animate-spin" />
-                  <span>{speedUploadStatus}</span>
-                </div>
-              )}
-
               {showSpeedExportPicker && (
                 <ExportedVideoPicker
-                  title="Choose Exported Videos (click to add):"
+                  title="Choose Exported Video:"
                   files={speedExportedFiles}
-                  onSelect={(ef) => handleAddSpeedItems([{ id: 'exp_' + ef.filename, path: ef.filename, name: ef.name }])}
+                  onSelect={(ef) => handleSelectSpeedVideo(ef.filename, ef.name)}
                   onClose={() => setShowSpeedExportPicker(false)}
                 />
               )}
 
-              {speedItems.length === 0 ? (
-                <div style={{ border: '1px dashed var(--border-color)', borderRadius: '8px', padding: '18px 12px', textAlign: 'center', fontSize: '11px', color: 'var(--text-muted)' }}>
-                  No videos yet. Use <strong style={{ color: 'var(--text-bright)' }}>Add Files</strong>, <strong style={{ color: 'var(--text-bright)' }}>From Queue</strong> or <strong style={{ color: 'var(--text-bright)' }}>From Exports</strong>.
+              <div
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  padding: '8px 12px',
+                  borderRadius: '8px',
+                  backgroundColor: 'var(--bg-tertiary)',
+                  border: '1px solid var(--border-color)',
+                  fontSize: '12px',
+                  gap: '10px',
+                  flexWrap: 'wrap'
+                }}
+              >
+                <div style={{ display: 'flex', alignItems: 'center', gap: '8px', minWidth: 0, flex: 1 }}>
+                  <Film size={15} style={{ color: '#fbbf24', flexShrink: 0 }} />
+                  <span style={{ fontWeight: 600, color: 'var(--text-bright)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                    {speedVideoName || 'No video loaded yet'}
+                  </span>
                 </div>
-              ) : (
-                <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
-                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 90px 90px 26px', gap: '8px', padding: '0 6px', fontSize: '9px', fontWeight: 600, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.4px' }}>
-                    <span>Video</span>
-                    <span style={{ textAlign: 'right' }}>Original</span>
-                    <span style={{ textAlign: 'right' }}>New @ {speedValue}x</span>
-                    <span />
-                  </div>
-                  <div style={{ maxHeight: '190px', overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: '4px' }}>
-                    {speedItems.map((item, idx) => {
-                      const itemDur = Number(item.duration) || 0;
-                      const isActive = speedCurrentIndex === idx;
-                      return (
-                        <div
-                          key={item.id}
-                          style={{
-                            display: 'grid',
-                            gridTemplateColumns: '1fr 90px 90px 26px',
-                            alignItems: 'center',
-                            gap: '8px',
-                            padding: '6px 8px',
-                            borderRadius: '6px',
-                            backgroundColor: isActive ? 'rgba(245, 158, 11, 0.12)' : 'var(--bg-tertiary)',
-                            border: `1px solid ${isActive ? 'rgba(245, 158, 11, 0.45)' : 'var(--border-color)'}`
-                          }}
-                        >
-                          <div style={{ display: 'flex', alignItems: 'center', gap: '6px', minWidth: 0 }}>
-                            <Film size={13} style={{ color: '#fbbf24', flexShrink: 0 }} />
-                            <span title={item.name} style={{ fontSize: '11px', color: 'var(--text-bright)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                              {item.name}
-                            </span>
-                            {isActive && <Loader2 size={11} className="animate-spin" style={{ color: '#fbbf24', flexShrink: 0 }} />}
-                          </div>
-                          <span title={secondsToHHMMSS(itemDur)} style={{ fontSize: '11px', fontWeight: 600, color: '#38bdf8', textAlign: 'right' }}>
-                            {formatSpeedMinutes(itemDur)}
-                          </span>
-                          <span title={secondsToHHMMSS(itemDur / speedValue)} style={{ fontSize: '11px', fontWeight: 700, color: '#fbbf24', textAlign: 'right' }}>
-                            {formatSpeedMinutes(itemDur / speedValue)}
-                          </span>
-                          <button
-                            type="button"
-                            onClick={() => handleRemoveSpeedItem(item.id)}
-                            disabled={isSpeedRendering}
-                            title="Remove from list"
-                            style={{ background: 'none', border: 'none', padding: '2px', cursor: isSpeedRendering ? 'not-allowed' : 'pointer', color: '#f87171', display: 'flex', justifyContent: 'center' }}
-                          >
-                            <Trash2 size={12} />
-                          </button>
-                        </div>
-                      );
-                    })}
-                  </div>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexShrink: 0 }}>
+                  <span style={{ fontSize: '11px', color: 'var(--text-muted)' }}>Original:</span>
+                  <span style={{ fontSize: '12px', fontWeight: 700, color: '#38bdf8' }}>{secondsToHHMMSS(speedDuration)}</span>
+                  <span style={{ color: 'var(--text-muted)' }}>➔</span>
+                  <span style={{ fontSize: '11px', color: 'var(--text-muted)' }}>New:</span>
+                  <span style={{ fontSize: '12px', fontWeight: 700, color: '#fbbf24' }}>{secondsToHHMMSS(speedDuration / speedValue)}</span>
                 </div>
-              )}
-            </div>
-
-            {/* Duration Summary */}
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '10px' }}>
-              <div style={{ padding: '10px 12px', borderRadius: '8px', backgroundColor: 'var(--bg-base)', border: '1px solid var(--border-color)' }}>
-                <div style={{ fontSize: '10px', color: 'var(--text-muted)' }}>Videos</div>
-                <div style={{ fontSize: '18px', fontWeight: 800, color: 'var(--text-bright)' }}>{speedItems.length}</div>
-              </div>
-              <div style={{ padding: '10px 12px', borderRadius: '8px', backgroundColor: 'rgba(56, 189, 248, 0.06)', border: '1px solid rgba(56, 189, 248, 0.25)' }}>
-                <div style={{ fontSize: '10px', color: 'var(--text-muted)' }}>Original total</div>
-                <div style={{ fontSize: '18px', fontWeight: 800, color: '#38bdf8' }}>{formatSpeedMinutes(totalSpeedOriginal)}</div>
-              </div>
-              <div style={{ padding: '10px 12px', borderRadius: '8px', backgroundColor: 'rgba(245, 158, 11, 0.08)', border: '1px solid rgba(245, 158, 11, 0.3)' }}>
-                <div style={{ fontSize: '10px', color: 'var(--text-muted)' }}>New total @ {speedValue}x</div>
-                <div style={{ fontSize: '18px', fontWeight: 800, color: '#fbbf24' }}>{formatSpeedMinutes(totalSpeedNew)}</div>
               </div>
             </div>
-
-            {totalSpeedOriginal > 0 && (
-              <div style={{ marginTop: '-8px', fontSize: '10px', color: 'var(--text-muted)' }}>
-                {speedValue > 1 ? (
-                  <>Shorter by <strong style={{ color: '#34d399' }}>{formatSpeedMinutes(totalSpeedOriginal - totalSpeedNew)}</strong> than the original.</>
-                ) : speedValue < 1 ? (
-                  <>Longer by <strong style={{ color: '#38bdf8' }}>{formatSpeedMinutes(totalSpeedNew - totalSpeedOriginal)}</strong> than the original.</>
-                ) : (
-                  <>Same length as the original (1x does nothing).</>
-                )}
-              </div>
-            )}
-
-            {/* Results */}
-            {speedResults.length > 0 && (
-              <div style={{ padding: '14px', borderRadius: '10px', backgroundColor: 'rgba(16, 185, 129, 0.10)', border: '1px solid rgba(16, 185, 129, 0.32)', display: 'flex', flexDirection: 'column', gap: '8px' }}>
-                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', flexWrap: 'wrap' }}>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px', color: '#34d399', fontWeight: 700, fontSize: '13px' }}>
-                    <CheckCircle2 size={16} />
-                    <span>
-                      Finished {speedResults.filter((r) => !r.error).length}/{speedResults.length} video(s)
-                    </span>
-                  </div>
-                  <div style={{ display: 'flex', gap: '6px' }}>
-                    <button
-                      type="button"
-                      onClick={async () => {
-                        try {
-                          await fetch('/api/exports/open-folder', { method: 'POST' });
-                        } catch (e) {
-                          console.warn(e);
-                        }
-                      }}
-                      className="btn-secondary"
-                      style={{ fontSize: '11px', padding: '4px 8px', display: 'flex', alignItems: 'center', gap: '4px' }}
-                    >
-                      <FolderCheck size={12} style={{ color: '#34d399' }} />
-                      <span>Open Folder</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setSpeedResults([])}
-                      className="btn-secondary"
-                      style={{ fontSize: '11px', padding: '4px 8px' }}
-                    >
-                      Clear
-                    </button>
-                  </div>
-                </div>
-                <div style={{ display: 'flex', flexDirection: 'column', gap: '4px', maxHeight: '180px', overflowY: 'auto' }}>
-                  {speedResults.map((r, i) => (
-                    <div
-                      key={(r.filename || 'err') + '_' + i}
-                      style={{
-                        display: 'flex',
-                        alignItems: 'center',
-                        justifyContent: 'space-between',
-                        gap: '10px',
-                        padding: '6px 10px',
-                        borderRadius: '6px',
-                        backgroundColor: 'rgba(0,0,0,0.25)',
-                        fontSize: '11px'
-                      }}
-                    >
-                      <div style={{ display: 'flex', alignItems: 'center', gap: '8px', minWidth: 0, flex: 1 }}>
-                        <Film size={13} style={{ color: r.error ? '#f87171' : '#34d399', flexShrink: 0 }} />
-                        <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', color: r.error ? '#f87171' : 'var(--text-bright)' }} title={r.error || r.filename}>
-                          {r.error ? `${r.source_name}: ${r.error}` : r.filename}
-                        </span>
-                        {!r.error && <span style={{ color: 'var(--text-muted)', fontSize: '10px', flexShrink: 0 }}>{r.size_mb} MB</span>}
-                      </div>
-                      {!r.error && (
-                        <button
-                          type="button"
-                          onClick={() => downloadFile({ downloadUrl: r.download_url, filename: r.filename, openFolder: true })}
-                          className="btn-primary"
-                          style={{ fontSize: '10px', padding: '3px 8px', border: 'none', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '4px', flexShrink: 0 }}
-                        >
-                          <Download size={11} />
-                          <span>Download</span>
-                        </button>
-                      )}
-                    </div>
-                  ))}
-                </div>
-              </div>
-            )}
 
             {/* Speed Controls */}
             <div
@@ -3220,17 +3075,30 @@ export default function ExportModal({
                   />
                   Keep audio pitch (recommended)
                 </label>
-                <div style={{ marginLeft: 'auto', fontSize: '10px', color: 'var(--text-muted)' }}>
-                  Auto-named: <span style={{ fontFamily: 'monospace', color: '#fbbf24' }}>&lt;original&gt;_speed_{speedTag}x.mp4</span>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '6px', marginLeft: 'auto' }}>
+                  <span style={{ fontSize: '11px', color: 'var(--text-muted)' }}>Output name:</span>
+                  <input
+                    type="text"
+                    value={speedOutputName}
+                    onChange={(e) => setSpeedOutputName(e.target.value)}
+                    placeholder={`${(speedVideoName || 'Video').replace(/\.[^/.]+$/, '')}_speed_${speedTag}x.mp4`}
+                    style={{
+                      width: '240px',
+                      padding: '4px 8px',
+                      fontSize: '11px',
+                      backgroundColor: 'var(--bg-tertiary)',
+                      border: '1px solid var(--border-color)',
+                      borderRadius: '6px',
+                      color: 'var(--text-bright)'
+                    }}
+                  />
                 </div>
               </div>
 
               <div style={{ fontSize: '11px', color: 'var(--text-muted)' }}>
-                All {speedItems.length || 0} video(s) at <strong style={{ color: '#fbbf24' }}>{speedValue}x</strong>
+                Estimated output duration: <strong style={{ color: '#38bdf8' }}>{secondsToHHMMSS(speedDuration / speedValue)}</strong>
                 {' · '}
-                total <strong style={{ color: '#38bdf8' }}>{formatSpeedMinutes(totalSpeedOriginal)}</strong> → <strong style={{ color: '#fbbf24' }}>{formatSpeedMinutes(totalSpeedNew)}</strong>
-                {' · '}
-                {speedValue > 1 ? 'Faster and shorter.' : speedValue < 1 ? 'Slower and longer.' : 'Choose a speed other than 1x.'}
+                {speedValue > 1 ? 'Video will be shorter and faster.' : 'Video will be longer and slower.'}
               </div>
             </div>
 
@@ -3258,26 +3126,24 @@ export default function ExportModal({
               <button
                 type="button"
                 onClick={handleExecuteSpeed}
-                disabled={speedItems.length === 0 || isSpeedRendering || Math.abs(speedValue - 1) < 0.01}
+                disabled={!speedVideoPath || isSpeedRendering || Math.abs(speedValue - 1) < 0.01}
                 className="btn-primary"
                 style={{
                   background: 'linear-gradient(135deg, #d97706 0%, #f59e0b 100%)',
                   boxShadow: '0 4px 14px rgba(217, 119, 6, 0.4)',
-                  minWidth: '240px',
+                  minWidth: '220px',
                   justifyContent: 'center'
                 }}
               >
                 {isSpeedRendering ? (
                   <>
                     <Loader2 size={14} className="animate-spin" />
-                    <span>
-                      Rendering {Math.max(0, speedCurrentIndex) + 1}/{speedItems.length} ({speedProgress}%)...
-                    </span>
+                    <span>Rendering Speed ({speedProgress}%)...</span>
                   </>
                 ) : (
                   <>
                     <Gauge size={14} />
-                    <span>Convert {speedItems.length || 0} Video(s) at {speedValue}x</span>
+                    <span>Apply {speedValue}x Speed & Export</span>
                   </>
                 )}
               </button>
