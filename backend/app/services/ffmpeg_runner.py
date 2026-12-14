@@ -87,6 +87,7 @@ def probe_video(file_path: Path) -> Dict[str, Any]:
             "has_audio": audio_stream is not None,
             "codec": video_stream.get("codec_name", "unknown") if video_stream else "none",
             "fps": fps_val,
+            "fps_rational": r_fr or (str(fps_val) if fps_val else "30/1"),
             "audio_sample_rate": int(audio_stream.get("sample_rate", 44100)) if audio_stream else 44100,
             "audio_channels": int(audio_stream.get("channels", 2)) if audio_stream else 2
         }
@@ -1378,6 +1379,163 @@ def split_video(
         RENDER_PROGRESS[job_id]["message"] = f"Successfully created {len(results)} split videos!"
 
     return results
+
+def _build_atempo_chain(speed: float) -> str:
+    """Builds a valid atempo filter chain. Each atempo step supports 0.5x - 2.0x."""
+    remaining = max(0.25, min(4.0, float(speed)))
+    factors = []
+    while remaining > 2.0:
+        factors.append(2.0)
+        remaining /= 2.0
+    while remaining < 0.5:
+        factors.append(0.5)
+        remaining /= 0.5
+    factors.append(remaining)
+    return ",".join(f"atempo={f:.4f}" for f in factors)
+
+
+def _safe_fps_filter(probe: Dict[str, Any]) -> str:
+    """Returns a sane frame-rate value for FFmpeg's fps filter."""
+    raw = str(probe.get("fps_rational") or "").strip()
+    if "/" in raw:
+        try:
+            num, den = raw.split("/", 1)
+            value = float(num) / float(den)
+            if 1.0 <= value <= 240.0:
+                return raw
+        except (ValueError, ZeroDivisionError):
+            pass
+    try:
+        value = float(probe.get("fps") or 30)
+    except (TypeError, ValueError):
+        value = 30.0
+    if not (1.0 <= value <= 240.0):
+        value = 30.0
+    return f"{value:.6f}"
+
+
+def render_speed_video(
+    video_filename: str,
+    speed: float = 1.0,
+    keep_pitch: bool = True,
+    use_gpu: bool = True,
+    custom_output_filename: Optional[str] = None,
+    job_id: Optional[str] = None
+) -> Dict[str, Any]:
+    """Renders a fast/slow version of a video (0.25x - 4.0x).
+
+    Video timing is changed with setpts. Audio is either pitch-preserved with
+    a chained atempo filter, or pitch-shifted with asetrate when keep_pitch is off.
+    """
+    src_path = resolve_video_file(video_filename)
+    if not src_path or not src_path.exists():
+        raise FileNotFoundError(f"Video file not found: {video_filename}")
+
+    speed = max(0.25, min(4.0, float(speed)))
+    if abs(speed - 1.0) < 0.001:
+        raise ValueError("Speed must be different from 1.0x.")
+
+    if job_id:
+        RENDER_PROGRESS[job_id] = {
+            "progress": 5,
+            "status": "processing",
+            "message": f"Preparing {speed:g}x speed render..."
+        }
+
+    probe = probe_video(src_path)
+    has_audio = bool(probe.get("has_audio"))
+    sample_rate = int(probe.get("audio_sample_rate") or 44100)
+    fps_filter = _safe_fps_filter(probe)
+
+    # Force CFR so slow speeds duplicate frames evenly instead of dropping them
+    video_filter = f"[0:v]setpts=PTS/{speed:.6f},fps={fps_filter}[v]"
+    if not has_audio:
+        filter_complex = video_filter
+        map_args = ["-map", "[v]", "-an"]
+    elif keep_pitch:
+        filter_complex = f"{video_filter};[0:a]{_build_atempo_chain(speed)}[a]"
+        map_args = ["-map", "[v]", "-map", "[a]", "-c:a", "aac", "-b:a", "192k"]
+    else:
+        filter_complex = (
+            f"{video_filter};"
+            f"[0:a]asetrate={sample_rate}*{speed:.6f},aresample={sample_rate}[a]"
+        )
+        map_args = ["-map", "[v]", "-map", "[a]", "-c:a", "aac", "-b:a", "192k"]
+
+    # Determine output filename
+    speed_tag = f"{speed:.2f}".rstrip("0").rstrip(".")
+    if custom_output_filename:
+        out_name = sanitize_filename(Path(custom_output_filename).name)
+    else:
+        out_name = sanitize_filename(f"{src_path.stem}_speed_{speed_tag}x.mp4")
+    if not out_name.lower().endswith(".mp4"):
+        out_name += ".mp4"
+
+    export_path = EXPORTS_DIR / out_name
+    counter = 1
+    while export_path.exists():
+        export_path = EXPORTS_DIR / f"{Path(out_name).stem}_{counter}.mp4"
+        counter += 1
+    out_name = export_path.name
+
+    # Select encoder (AMD AMF first, CPU fallback below)
+    if use_gpu:
+        encoder_args = ["-c:v", "h264_amf", "-quality", "speed", "-rc", "cbr", "-pix_fmt", "yuv420p"]
+    else:
+        encoder_args = ["-c:v", "libx264", "-preset", "veryfast", "-crf", "22", "-pix_fmt", "yuv420p"]
+
+    # End on the shortest stream so AAC padding does not leave trailing silence
+    shortest_args = ["-shortest"] if has_audio else []
+
+    cmd = [
+        FFMPEG_PATH, "-y",
+        "-i", str(src_path),
+        "-filter_complex", filter_complex,
+        *map_args,
+        *encoder_args,
+        *shortest_args,
+        "-movflags", "+faststart",
+        "-avoid_negative_ts", "make_zero",
+        str(export_path)
+    ]
+
+    if job_id:
+        RENDER_PROGRESS[job_id]["progress"] = 35
+        RENDER_PROGRESS[job_id]["message"] = f"Rendering video at {speed:g}x speed..."
+
+    proc = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", creationflags=SUBPROCESS_FLAGS)
+    if proc.returncode != 0 or not export_path.exists() or export_path.stat().st_size < 1000:
+        # Fallback to standard CPU libx264
+        cmd_cpu = [
+            FFMPEG_PATH, "-y",
+            "-i", str(src_path),
+            "-filter_complex", filter_complex,
+            *map_args,
+            "-c:v", "libx264", "-preset", "ultrafast", "-crf", "23",
+            *shortest_args,
+            "-movflags", "+faststart",
+            str(export_path)
+        ]
+        proc2 = subprocess.run(cmd_cpu, capture_output=True, text=True, encoding="utf-8", errors="replace", creationflags=SUBPROCESS_FLAGS)
+        if proc2.returncode != 0 or not export_path.exists() or export_path.stat().st_size < 1000:
+            raise RuntimeError(f"Video speed render failed: {proc2.stderr[-400:]}")
+
+    if job_id:
+        RENDER_PROGRESS[job_id]["progress"] = 100
+        RENDER_PROGRESS[job_id]["status"] = "completed"
+        RENDER_PROGRESS[job_id]["message"] = f"Video rendered successfully at {speed:g}x!"
+
+    size_mb = round(export_path.stat().st_size / (1024 * 1024), 2)
+    src_duration = float(probe.get("duration") or 0.0)
+    return {
+        "status": "success",
+        "filename": out_name,
+        "export_filename": out_name,
+        "download_url": f"/api/exports/{urllib.parse.quote(out_name)}",
+        "size_mb": size_mb,
+        "speed": speed,
+        "duration": round(src_duration / speed, 3) if src_duration > 0 else None
+    }
 
 def render_mirror_video(
     video_filename: str,

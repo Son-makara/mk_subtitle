@@ -219,6 +219,18 @@ class VideoSplitRequest(BaseModel):
     class Config:
         extra = "ignore"
 
+class VideoSpeedRequest(BaseModel):
+    video_filename: str
+    video_file_path: Optional[str] = None
+    speed: float = 1.0              # 0.25x - 4.0x
+    keep_pitch: bool = True         # Preserve audio pitch while changing tempo
+    use_amf_gpu: bool = True
+    custom_output_filename: Optional[str] = None
+    job_id: Optional[str] = None
+
+    class Config:
+        extra = "ignore"
+
 class VideoMirrorRequest(BaseModel):
     video_filename: str
     video_file_path: Optional[str] = None

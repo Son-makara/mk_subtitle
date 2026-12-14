@@ -41,6 +41,7 @@ from .models.subtitle import (
     VideoConcatRequest,
     VideoSplitRequest,
     VideoSplitSegment,
+    VideoSpeedRequest,
     VideoMirrorRequest,
     VideoHardsubOcrRequest,
     OcrPreviewFrameRequest
@@ -68,7 +69,7 @@ from .services.translator import (
 )
 from .services.whisper_stt import transcribe_video_whisper
 from .services.vocal_separator import separate_audio_vocals
-from .services.ffmpeg_runner import probe_video, render_and_burn_video, get_render_progress, concat_videos, split_video, render_mirror_video, resolve_video_file
+from .services.ffmpeg_runner import probe_video, render_and_burn_video, get_render_progress, concat_videos, split_video, render_speed_video, render_mirror_video, resolve_video_file
 from .services.image_generator import (
     generate_ai_cover_image,
     suggest_khmer_titles,
@@ -1405,6 +1406,26 @@ async def split_video_endpoint(req: VideoSplitRequest):
         import traceback
         traceback.print_exc()
         raise HTTPException(status_code=500, detail=f"Video splitting failed: {str(e)}")
+
+@app.post("/api/render/speed")
+async def speed_video_endpoint(req: VideoSpeedRequest):
+    try:
+        if not req.video_filename:
+            raise HTTPException(status_code=400, detail="No video filename provided.")
+        result = await asyncio.to_thread(
+            render_speed_video,
+            video_filename=req.video_filename,
+            speed=req.speed,
+            keep_pitch=req.keep_pitch,
+            use_gpu=req.use_amf_gpu,
+            custom_output_filename=req.custom_output_filename,
+            job_id=req.job_id
+        )
+        return result
+    except Exception as e:
+        import traceback
+        traceback.print_exc()
+        raise HTTPException(status_code=500, detail=f"Video speed render failed: {str(e)}")
 
 @app.post("/api/render/mirror")
 async def mirror_video_endpoint(req: VideoMirrorRequest):
