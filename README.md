@@ -5,183 +5,41 @@
 
 ---
 
-## 🇰🇭 សេចក្តីណែនាំជាភាសាខ្មែរ (Step-by-Step Guide សម្រាប់ដំឡើងលើ Device ថ្មី)
+## ⚡ Quick Install & Run
 
-> [!TIP]
-> **ងាយស្រួលបំផុត!** អ្នកមិនបាច់ស្វែងរក និង Install Python, Node.js ឬ FFmpeg ដោយដៃទេ។ គ្រាន់តែធ្វើតាមជំហានខាងក្រោម កម្មវិធីនឹងដំណើរការបាន 100% លើម៉ាស៊ីនថ្មី។
-
-### ✅ ជំហានត្រៀមមុនដំឡើង (ត្រូវការលើ PC ថ្មី)
-1. **ប្រព័ន្ធប្រតិបត្តិការ**: Windows 10 ឬ Windows 11 (64-bit) និងទំហំទំនេរ **5–10 GB**។
-2. **អ៊ីនធឺណិត (Internet)**: ត្រូវការអ៊ីនធឺណិតពេលដំឡើងដំបូង (ដើម្បីទាញយក Library, FFmpeg, Whisper) និងពេលប្រើ Edge-TTS / Google Translate / Gemini។
-3. **ដំឡើង Khmer Fonts (សំខាន់!)**: សូម Install ពុម្ពអក្សរខ្មែរលើ Windows ថ្មីជាមុន (ដូចជា `Kantumruy Pro`, `Khmer OS Siemreap`, `Khmer OS Battambang`, `Khmer OS Muol`) — *Right-click លើ file font > Install for all users* — ដើម្បីកុំអោយអក្សរខ្មែរចេញប្រអប់ `□□□` ពេល Burn Subtitle ចូលវីដេអូ។
+### 📋 Requirements
+- **OS**: Windows 10/11 (64-bit) or Linux (macOS via [Manual Setup](#-advanced-manual-step-by-step-installation))
+- **Disk Space**: 5–10 GB free (for `venv`, PyTorch, Whisper models, exports)
+- **Khmer Fonts (Important!)**: Install Khmer fonts (`Kantumruy Pro`, `Khmer OS Siemreap`, `Khmer OS Battambang`, or `Noto Sans Khmer`) on your OS so burned subtitles don't render as `□□□`.
+- **Internet**: Needed for initial setup and cloud tools (Edge-TTS, Google Translate, Gemini).
 
 ---
 
-### 🔹 វិធីទី ១៖ ដំឡើងពី GitHub / ZIP លើម៉ាស៊ីនថ្មី (ណែនាំសម្រាប់ប្រើទូទៅ)
-1. **ទាញយក Project**:
-   - បើប្រើ Git៖ បើក PowerShell រួចវាយ:
-     ```powershell
-     git clone https://github.com/Son-makara/mk_subtitle.git
-     cd mk_subtitle
-     ```
-   - ឬ Download ជា **ZIP** ពី GitHub រួច Right-click > **Extract All**។
-2. **ចុចបើក `setup.bat` (Double-click)**:
-   - ចាំអោយវាដំណើរការពីជំហាន `[1/8]` ដល់ `[8/8]` រហូតចេញពាក្យ **`SETUP COMPLETED!`**។
-   - `setup.bat` នឹងពិនិត្យ និង Install អោយស្វ័យប្រវត្តិទាំងអស់៖ Python 3.11, Node.js, FFmpeg (`tools\ffmpeg.exe`), WebView2, `venv`, PyTorch (មាន CUDA ស្វ័យប្រវត្តិបើម៉ាស៊ីនមាន NVIDIA GPU), `frontend/dist`, និង Whisper AI Model។
-   - *(ប្រសិនបើ Windows លោតផ្ទាំង "Windows protected your PC" សូមចុច **More info** > **Run anyway**)*។
-3. **ចុចបើក `run.bat` (Double-click)**:
-   - កម្មវិធី MK Subtitle Studio នឹងបើកឡើងភ្លាមៗ!
-4. **ភ្ជាប់ Gemini API Key (ស្រេចចិត្ត - មាន Google Translate ប្រើ Free ស្រាប់)**:
-   - ចុច **Settings (⚙️)** ខាងលើកម្មវិធី > បញ្ចូល **Gemini API Key** (យក Free ពី [aistudio.google.com](https://aistudio.google.com/app/apikey)) ឬ Copy file `storage\settings.json` ពីម៉ាស៊ីនចាស់មកដាក់។
+### 🪟 Windows (1-Click Setup)
+1. **Download**: `git clone https://github.com/Son-makara/mk_subtitle.git` (ឬ Download ZIP រួច Extract)។
+2. **Install**: Double-click **`setup.bat`** — វានឹង install Python, Node.js, FFmpeg, WebView2, `venv`, PyTorch (CUDA/CPU), និង build `frontend/dist` ដោយស្វ័យប្រវត្តិ។ *(បើ Windows លោត SmartScreen ចុច **More info > Run anyway**)*។
+3. **Run**: Double-click **`run.bat`** ដើម្បីបើកកម្មវិធី។
+
+> **Portable `.exe` (សម្រាប់ Copy ទៅ Windows PC ផ្សេង):** Run `.\run.bat build` រួច copy folder `dist\MK-Subtitle-Studio\` ទៅម៉ាស៊ីនថ្មី (ត្រូវមាន Khmer Fonts + WebView2) ហើយបើក `MK-Subtitle-Studio.exe`។
 
 ---
 
-### 🔹 វិធីទី ២៖ ប្រើ Folder ចល័ត Portable `.exe` (មិនបាច់ Install Python/Node.js លើ PC ថ្មី)
-1. នៅលើម៉ាស៊ីនដើមរបស់អ្នក បើក PowerShell ក្នុង folder project រួចវាយ៖
-   ```powershell
-   .\run.bat build
-   ```
-2. Copy folder **`dist\MK-Subtitle-Studio\`** ទាំងមូលដាក់ USB ឬផ្ញើទៅ PC ថ្មី។
-3. ពិនិត្យលើ PC ថ្មីអោយប្រាកដថា៖
-   - មាន folder `tools\ffmpeg.exe` និង `tools\ffprobe.exe` នៅខាងក្នុង `dist\MK-Subtitle-Studio\tools\`។
-   - PC ថ្មីមាន **Khmer Fonts** និង **Microsoft Edge WebView2** (Windows 11 មានស្រាប់; បើ Windows 10 ខ្វះ សូម Install ពី [Microsoft WebView2](https://developer.microsoft.com/en-us/microsoft-edge/webview2/))។
-4. Double-click លើ **`MK-Subtitle-Studio.exe`** ដើម្បីប្រើប្រាស់ភ្លាមៗ! *(ពេលបើកលើកដំបូងនៅលើ PC ថ្មី វានឹងបង្កើត Shortcut `MK Subtitle Studio` លើ Desktop ដោយស្វ័យប្រវត្តិ)*។
-
-> [!NOTE]
-> **បើបើកកម្មវិធីហើយគាំង ឬចេញអេក្រង់ស (Blank Screen)៖**  
-> 1. ពិនិត្យមើល file `storage\startup_error.log` (ឬ `dist\MK-Subtitle-Studio\storage\startup_error.log`) ដើម្បីដឹងមូលហេតុពិតប្រាកដ។  
-> 2. បើទើបកែ Code ថ្មីៗ ហើយបើក `run.bat` មិនដំណើរការ សូមរត់ `.\run.bat build` ម្តងទៀត ឬលុប folder `dist\` ចោលអោយវារត់តាម Python វិញ។
-
----
-
-## 💻 System Requirements (For Any Device)
-
-| Requirement | Recommended | Notes |
-| :--- | :--- | :--- |
-| **Operating System** | **Windows 10 / 11 (64-bit)** or **Linux** | Windows uses 1-click `setup.bat` & `run.bat`. Linux uses `setup.sh` & `run.sh`. macOS is supported via [Manual Cross-Platform Setup](#-advanced-manual-step-by-step-installation). |
-| **Python** | **3.10 – 3.14** (3.11 recommended) | Installed automatically by `setup.bat` on Windows if missing. |
-| **Node.js** | **LTS (18+ / 20+ / 22+)** | Installed automatically by `setup.bat` on Windows if missing. |
-| **Disk Space** | **5–10 GB free** | Needed for Python `venv`, PyTorch/CUDA, Whisper models, Node packages, and video exports. |
-| **GPU (Optional)** | NVIDIA (CUDA 12.4) or AMD (AMF) | NVIDIA CUDA accelerates Whisper STT through PyTorch; AMD AMF (`h264_amf`) accelerates video encoding. CPU fallback works everywhere. |
-| **Khmer Fonts** | `Kantumruy Pro`, `Khmer OS Siemreap`, `Khmer OS Battambang`, `Noto Sans Khmer` | **Important on a new PC:** Install Khmer fonts on the OS so burned-in Khmer subtitles render cleanly instead of boxes (`□□□`). |
-| **Internet** | Required during setup & cloud tools | Needed for initial downloads, Edge-TTS dubbing, Google Translate, and Gemini API. |
-
----
-
-## ⚡ 1-Click All-in-One Setup (For Any New Windows PC)
-
-> [!TIP]
-> **No manual software installation required on Windows!**  
-> You do **not** need to manually search for or install Python, Node.js, FFmpeg, or CUDA first. Simply run **`setup.bat`** on your new PC and it will automatically check, download, install, and configure everything needed.
-
-### How to Install:
-
-1. **Download or Clone the Project**:
-   ```powershell
-   git clone https://github.com/Son-makara/mk_subtitle.git
-   cd mk_subtitle
-   ```
-   *(Or download the ZIP from GitHub, right-click > **Extract All**, and open the folder)*.
-
-2. **Double-click `setup.bat`**:
-   - Simply double-click **`setup.bat`** in File Explorer (or run `.\setup.bat` in PowerShell).
-
-3. **What `setup.bat` does automatically**:
-   - 🔍 **Python**: Detects existing Python (3.10–3.14) or installs Python 3.11 with PATH configuration automatically.
-   - 📦 **Node.js & npm**: Checks for Node.js LTS; installs it automatically if missing.
-   - 🎥 **FFmpeg & FFprobe**: Automatically downloads and extracts official FFmpeg essentials directly into `tools\ffmpeg.exe` and `tools\ffprobe.exe` (or copies from system PATH if already installed).
-   - 🪟 **Microsoft Edge WebView2**: Verifies the desktop runtime is installed; installs silently if missing.
-   - 🐍 **Virtual Environment (`venv`)**: Creates an isolated Python environment and installs all requirements from [`requirements.txt`](requirements.txt).
-   - ⚡ **GPU Auto-Detection (CUDA)**: Automatically checks for an NVIDIA graphics card and installs CUDA 12.4 PyTorch acceleration (or keeps standard CPU/AMD AMF support).
-   - 🎨 **Frontend UI**: Automatically installs packages (`npm install`) and builds the production React 19 / Vite interface (`frontend/dist`).
-   - 🤖 **AI Models**: Verifies the bundled UVR vocal separation model (`models/UVR-MDX-NET-Voc_FT.fp16acc.tflite`) and pre-caches the `faster-whisper` `base` speech model.
-   - 🚀 **1-Click Launch & Desktop Shortcut**: Runs a backend import diagnostic, automatically creates a **`MK Subtitle Studio`** shortcut on your Windows Desktop, and offers to launch immediately!
-
-4. **Optional Extra Packages (Only If Needed)**:
-   `setup.bat` already installs all core studio dependencies from [`requirements.txt`](requirements.txt) (including `faster-whisper`, `rapidocr-onnxruntime` + OpenCV, `edge-tts`, `ai-edge-litert`, and `librosa` for UVR AI vocal separation), and also installs **PyInstaller** separately for building `.exe` packages. You only need these optional extras if you use offline HuggingFace models or an older setup is missing PyInstaller:
-   ```powershell
-   .\venv\Scripts\Activate.ps1
-
-   # Optional: 100% offline Meta NLLB-200 translation & Meta MMS-TTS Khmer voice
-   pip install transformers
-
-   # Optional: Only if `build_desktop_exe.bat` reports PyInstaller is missing
-   pip install pyinstaller
-   ```
-
----
-
-## 🐧 Linux Setup & Launch (`setup.sh` & `run.sh`)
-
-You can install and run **MK Subtitle & Dubbing Studio** on Linux (Ubuntu/Debian, Fedora, Arch, openSUSE) using the automated Linux scripts:
-
+### 🐧 Linux (`setup.sh` & `run.sh`)
 ```bash
 git clone https://github.com/Son-makara/mk_subtitle.git
 cd mk_subtitle
 chmod +x setup.sh run.sh
-./setup.sh
-./run.sh
+./setup.sh    # Checks/installs deps, creates venv, installs requirements & builds UI
+./run.sh      # Starts server (http://127.0.0.1:8800) & opens browser
 ```
-
-- **`./setup.sh`** checks for Python 3.10+, `python3-venv`, Node.js & npm, FFmpeg/FFprobe, and Khmer fonts (`fc-list :lang=km`), prompts to install any missing system packages via your distro's package manager (`apt`/`dnf`/`pacman`/`zypper`, or pass `-y` to auto-confirm), creates `./venv`, installs `requirements.txt`, and builds `frontend/dist`.
-- **`./run.sh`** starts the FastAPI backend on `http://127.0.0.1:8800` (or the next available port) and opens your default browser automatically.
-  - `./run.sh --desktop` — Launch native `pywebview` window (requires GTK / WebKit2GTK on Linux).
-  - `./run.sh --dev` — Start backend with `--reload` for development.
-  - `./run.sh --no-browser` — Start the server without opening a browser tab.
-
-> [!NOTE]
-> On Linux, Windows-only "Open in Explorer" folder buttons return `unsupported`; your exported files are saved directly in `storage/exports/`.
+- **Options**: `./run.sh --desktop` (native `pywebview` window, needs GTK/WebKit2GTK) · `./run.sh --dev` (auto-reload) · `./run.sh --no-browser`.
+- **Note**: On Linux, "Open in Explorer" folder buttons return `unsupported`; exported files are saved in `storage/exports/`.
 
 ---
 
-## 🏆 Recommended: Best Ways to Use on Another Device (Zero Errors)
-
-Choose the option that fits the target computer:
-
-### Option A — Portable Folder (Fastest, No Python/Node Needed on Target PC)
-Best if you want to move the app to another **Windows 10/11** PC quickly without installing Python, Node.js, or downloading packages again:
-1. On your main PC, run:
-   ```powershell
-   .\run.bat build
-   ```
-2. Copy the entire **`dist\MK-Subtitle-Studio\`** folder to the new PC (USB drive / cloud / network).
-3. On the new PC, verify:
-   - `dist\MK-Subtitle-Studio\tools\ffmpeg.exe` and `ffprobe.exe` are inside the `tools\` subfolder.
-   - **Khmer fonts** (e.g. `Kantumruy Pro`, `Khmer OS Siemreap`) are installed on Windows.
-   - **Microsoft Edge WebView2 Runtime** is installed (built into Windows 11; if missing on Windows 10, install from [Microsoft WebView2](https://developer.microsoft.com/en-us/microsoft-edge/webview2/)).
-4. Double-click **`MK-Subtitle-Studio.exe`** inside that folder *(on first launch on a new PC, it automatically creates a **`MK Subtitle Studio`** shortcut on your Desktop)*.
-
-### Option B — Full GitHub Setup on a New PC (Recommended for Updates & GPU Tuning)
-Best if the new PC has its own NVIDIA/AMD GPU or you want `git pull` updates:
-1. Install **Khmer Fonts** on the new PC (`Kantumruy Pro`, `Khmer OS Siemreap`, `Khmer OS Battambang`).
-2. Clone or extract the repo:
-   ```powershell
-   git clone https://github.com/Son-makara/mk_subtitle.git
-   cd mk_subtitle
-   ```
-3. Double-click **`setup.bat`** (wait for steps `1/8` through `8/8` to print `SETUP COMPLETED!`).
-   - *Tip:* If Python is not installed yet, `setup.bat` ignores the Windows Store `WindowsApps` stub and installs real Python 3.11 + `venv` + FFmpeg + CUDA PyTorch (if NVIDIA GPU is detected) + `frontend/dist` automatically.
-4. Double-click **`run.bat`** to launch.
-5. Open **Settings (⚙️)** and enter your Gemini API key (or copy `storage/settings.json` from your old PC).
-
----
-
-## 🔄 Moving to Another Device (Portability Checklist)
-
-Because heavy binaries, local caches, and personal API keys are excluded by [`.gitignore`](.gitignore), keep these points in mind when setting up on a second PC:
-
-- **What is NOT synced by Git**:
-  - `venv/`, `node_modules/`, `frontend/dist/`, and `tools/ffmpeg.exe` / `tools/ffprobe.exe` *(re-created automatically by `setup.bat`)*.
-  - `storage/settings.json` *(your saved Gemini API key, OAuth config, and studio tool presets)*.
-  - `storage/uploads/`, `storage/audio_cache/`, `storage/exports/`, and `storage/webview_profile/`.
-  - Downloaded AI weights (`%USERPROFILE%\.cache\huggingface`, `%USERPROFILE%\.cache\whisper`, and any `models/*.pt`).
-- **Migrating Your Settings & API Keys**:
-  - Either re-enter your Gemini API key in **Settings (⚙️)** on the new PC, or copy `storage/settings.json` from your old device into `storage/settings.json` on the new device.
-- **Installing Khmer Fonts on a Fresh PC**:
-  - Windows does not include all Khmer studio fonts by default (`Kantumruy Pro`, `Khmer OS Siemreap`, `Khmer OS Battambang`, `Khmer OS Muol`). Download and install your preferred Khmer `.ttf` fonts (**Right-click > Install for all users**) so FFmpeg hard-sub rendering displays Khmer script properly.
-- **Portable Standalone `.exe` Option (No Python/Node Required on Target PC)**:
-  - On your build PC, run `.\run.bat build` (or `python desktop_app.py --build`) to generate `dist\MK-Subtitle-Studio\MK-Subtitle-Studio.exe`.
-  - Before copying `dist\MK-Subtitle-Studio\` to another Windows PC, verify that `dist\MK-Subtitle-Studio\tools\ffmpeg.exe` and `ffprobe.exe` exist (if missing, copy them from `tools\`).
+### 💡 Notes (Settings & Moving Devices)
+- **Gemini API Key (Optional)**: Google Translate ប្រើ Free ស្រាប់។ បើចង់ប្រើ Gemini សូមចូល **Settings (⚙️)** ដើម្បីបញ្ចូល Key (រក្សាទុកក្នុង `storage/settings.json`)។
+- **Moving to a New PC**: `venv/`, `node_modules/`, `tools/`, និង `storage/settings.json` មិនត្រូវបាន sync តាម Git ទេ — សូម run `setup.bat` / `./setup.sh` លើម៉ាស៊ីនថ្មី ហើយ copy `storage/settings.json` បើចង់រក្សា Settings ចាស់។
 
 ---
 
