@@ -58,7 +58,7 @@
 
 | Requirement | Recommended | Notes |
 | :--- | :--- | :--- |
-| **Operating System** | **Windows 10 / 11 (64-bit)** | 1-click `setup.bat` & `run.bat` are built for Windows. macOS & Linux are supported via [Manual Cross-Platform Setup](#-advanced-manual-step-by-step-installation). |
+| **Operating System** | **Windows 10 / 11 (64-bit)** or **Linux** | Windows uses 1-click `setup.bat` & `run.bat`. Linux uses `setup.sh` & `run.sh`. macOS is supported via [Manual Cross-Platform Setup](#-advanced-manual-step-by-step-installation). |
 | **Python** | **3.10 – 3.14** (3.11 recommended) | Installed automatically by `setup.bat` on Windows if missing. |
 | **Node.js** | **LTS (18+ / 20+ / 22+)** | Installed automatically by `setup.bat` on Windows if missing. |
 | **Disk Space** | **5–10 GB free** | Needed for Python `venv`, PyTorch/CUDA, Whisper models, Node packages, and video exports. |
@@ -108,6 +108,29 @@
    # Optional: Only if `build_desktop_exe.bat` reports PyInstaller is missing
    pip install pyinstaller
    ```
+
+---
+
+## 🐧 Linux Setup & Launch (`setup.sh` & `run.sh`)
+
+You can install and run **MK Subtitle & Dubbing Studio** on Linux (Ubuntu/Debian, Fedora, Arch, openSUSE) using the automated Linux scripts:
+
+```bash
+git clone https://github.com/Son-makara/mk_subtitle.git
+cd mk_subtitle
+chmod +x setup.sh run.sh
+./setup.sh
+./run.sh
+```
+
+- **`./setup.sh`** checks for Python 3.10+, `python3-venv`, Node.js & npm, FFmpeg/FFprobe, and Khmer fonts (`fc-list :lang=km`), prompts to install any missing system packages via your distro's package manager (`apt`/`dnf`/`pacman`/`zypper`, or pass `-y` to auto-confirm), creates `./venv`, installs `requirements.txt`, and builds `frontend/dist`.
+- **`./run.sh`** starts the FastAPI backend on `http://127.0.0.1:8800` (or the next available port) and opens your default browser automatically.
+  - `./run.sh --desktop` — Launch native `pywebview` window (requires GTK / WebKit2GTK on Linux).
+  - `./run.sh --dev` — Start backend with `--reload` for development.
+  - `./run.sh --no-browser` — Start the server without opening a browser tab.
+
+> [!NOTE]
+> On Linux, Windows-only "Open in Explorer" folder buttons return `unsupported`; your exported files are saved directly in `storage/exports/`.
 
 ---
 
@@ -404,6 +427,8 @@ cd ..
 ```
 
 ### 3. Setup Commands (macOS / Linux):
+> **Linux users:** You can simply run `chmod +x setup.sh run.sh && ./setup.sh && ./run.sh` instead of the manual steps below.
+
 ```bash
 # 1. Create and activate virtual environment
 python3 -m venv venv
