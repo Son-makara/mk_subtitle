@@ -1463,11 +1463,10 @@ def render_speed_video(
         map_args = ["-map", "[v]", "-map", "[a]", "-c:a", "aac", "-b:a", "192k"]
 
     # Determine output filename
-    speed_tag = f"{speed:.2f}".rstrip("0").rstrip(".")
     if custom_output_filename:
         out_name = sanitize_filename(Path(custom_output_filename).name)
     else:
-        out_name = sanitize_filename(f"{src_path.stem}_speed_{speed_tag}x.mp4")
+        out_name = sanitize_filename(f"{src_path.stem}.mp4")
     if not out_name.lower().endswith(".mp4"):
         out_name += ".mp4"
 
